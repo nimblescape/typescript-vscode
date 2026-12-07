@@ -3,7 +3,7 @@
 Each section lists the changes of one released version. The release workflow
 takes the section of a version as the notes of its GitHub release.
 
-## 0.3.4
+## 0.3.5
 
 **The packages of a course install on Windows.** When `package.json`
 listed packages that were not installed, `ts` asked whether to run
@@ -13,6 +13,19 @@ Node.js finds and starts only through cmd. Now `ts` starts npm through cmd
 on Windows, for `npm ci`, `npm install`, `ts install`, `ts init` and the
 search for the global TypeScript. When npm cannot start, `ts` says so
 instead of ending without a reason.
+
+## 0.3.4
+
+**`ts` finds the TypeScript of VS Code also after the change of VS Code to
+pnpm.** The default version of the install question is the TypeScript of
+the newest stable VS Code. Up to 0.3.3, `ts` read it only from the file
+`extensions/package-lock.json` of VS Code on GitHub. VS Code now builds
+its extensions with pnpm: VS Code 1.146 has the file
+`extensions/pnpm-lock.yaml` instead, and the development version of VS
+Code keeps the TypeScript of the extensions in the file `pnpm-lock.yaml` of
+the whole repository. Since VS Code 1.146, `ts` offered the TypeScript that VS Code
+shipped when `ts` was built, and named it "offline". Now `ts` reads the
+three files and takes the newest form that names the TypeScript.
 
 ## 0.3.3
 

@@ -10,17 +10,21 @@
 // without the nightly builds, newest first, and the user selects one with the arrow keys; the default is selected
 // first. A global TypeScript that is too old for ts (below TypeScript 6) gets the same list, after the question whether
 // to upgrade it, and so does `ts install` outside a project or `ts install --global`; without a terminal, `ts install`
-// installs the default.
+// installs the default, and runs no npm when the global TypeScript has it already (planGlobal).
+// `ts install --global --dry-run` prints what that install without a terminal would do, and installs nothing.
 
 import { askChoice, askYesNo, canAsk } from './ask.ts';
 import { runNpm } from './npm.ts';
-import { MINIMUM_MAJOR, type TypeScriptInstall } from './typescript.ts';
+import { globalTypeScript, MINIMUM_MAJOR, type TypeScriptInstall } from './typescript.ts';
 
 /** The TypeScript of the newest stable VS Code when this release was built; esbuild sets it from package.json. */
 declare const BUNDLED_TYPESCRIPT: string;
 
 /** The time that one request may take; ts falls back to BUNDLED_TYPESCRIPT after it. */
 const TIMEOUT = 4000;
+
+/** The exit code of `ts install --global --dry-run` when npm would install a version (0: the global TypeScript stays). */
+export const WOULD_INSTALL = 100;
 
 async function fetchOk(url: string, headers: Record<string, string> = {}): Promise<Response> {
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT) });
@@ -149,12 +153,72 @@ async function npmVersions(): Promise<string[] | undefined> {
   }
 }
 
+/** The default version, the text that explains it, and whether it comes from the network (else BUNDLED_TYPESCRIPT). */
+export interface DefaultVersion {
+  readonly version: string;
+  readonly reason: string;
+  readonly online: boolean;
+}
+
 /** The default version and the text that explains it. */
-export async function defaultVersion(): Promise<{ version: string; reason: string }> {
+export async function defaultVersion(): Promise<DefaultVersion> {
   const online = await vscodeTypeScript();
   return online
-    ? { version: online.typescript, reason: `the TypeScript of VS Code ${online.vscode}` }
-    : { version: BUNDLED_TYPESCRIPT, reason: 'the TypeScript of VS Code when this ts was built; offline' };
+    ? { version: online.typescript, reason: `the TypeScript of VS Code ${online.vscode}`, online: true }
+    : { version: BUNDLED_TYPESCRIPT, reason: 'the TypeScript of VS Code when this ts was built; offline', online: false };
+}
+
+/** What `ts install --global` does without a terminal. */
+export interface GlobalPlan {
+  /** True when npm installs `version`; false when the global TypeScript stays as it is. */
+  readonly install: boolean;
+  /** The version of the global TypeScript after `ts install --global`. */
+  readonly version: string;
+  /** Why that version. */
+  readonly reason: string;
+  /** The version of the global TypeScript before it; undefined when there is none. */
+  readonly installed: string | undefined;
+}
+
+/**
+ * The decision of `ts install --global` without a terminal: npm installs the default version, unless the global
+ * TypeScript has that version already. When ts could not read the TypeScript of VS Code, a global TypeScript that is
+ * newer than BUNDLED_TYPESCRIPT stays too: a failed request must not install an older TypeScript.
+ */
+export function planGlobal(fallback: DefaultVersion, installed: TypeScriptInstall | undefined): GlobalPlan {
+  if (installed?.version === fallback.version) return { install: false, version: fallback.version, reason: fallback.reason, installed: installed.version };
+  if (!fallback.online && installed && installed.major >= MINIMUM_MAJOR && compareVersions(installed.version, fallback.version) > 0) {
+    return { install: false, version: installed.version, reason: `newer than ${fallback.version}, ${fallback.reason}`, installed: installed.version };
+  }
+  return { install: true, version: fallback.version, reason: fallback.reason, installed: installed?.version };
+}
+
+/**
+ * The plan of `ts install --global` without a terminal. The requests start before the search of the global
+ * TypeScript, which may wait some 100 ms for `npm root --global`.
+ */
+async function globalPlan(): Promise<GlobalPlan> {
+  const fallback = defaultVersion();
+  const installed = globalTypeScript();
+  return planGlobal(await fallback, installed);
+}
+
+/**
+ * The line of `ts install --global --dry-run`: `install` or `current`, the version of the global TypeScript after
+ * `ts install --global`, the version before it (`none` without one), and in brackets why that version.
+ */
+export function planLine(plan: GlobalPlan): string {
+  return `${plan.install ? 'install' : 'current'} ${plan.version} ${plan.installed || 'none'} (${plan.reason})`;
+}
+
+/**
+ * `ts install --global --dry-run`: prints what `ts install --global` without a terminal would do, in a terminal too,
+ * and installs nothing. The exit code is 0 when the global TypeScript stays, WOULD_INSTALL when npm would install.
+ */
+export async function dryRunInstall(): Promise<number> {
+  const plan = await globalPlan();
+  console.log(planLine(plan));
+  return plan.install ? WOULD_INSTALL : 0;
 }
 
 /** The command that installs a version globally. */
@@ -222,14 +286,18 @@ export async function offerInstall(): Promise<boolean> {
 
 /**
  * `ts install` outside a project, and `ts install --global`: in a terminal, lets the user select the version from
- * the list and installs it; without a terminal, installs the default without a question. True when npm installed a
- * version.
+ * the list and installs it; without a terminal, installs the default without a question, or runs no npm when the
+ * global TypeScript stays (planGlobal). True when npm installed a version or the global TypeScript stays.
  */
 export async function installTypeScript(): Promise<boolean> {
   if (!canAsk()) {
-    const fallback = await defaultVersion();
-    console.log(`TypeScript ${fallback.version}: ${fallback.reason}.`);
-    return install(fallback.version);
+    const plan = await globalPlan();
+    if (!plan.install) {
+      console.log(`TypeScript ${plan.version} is installed globally: ${plan.reason}.`);
+      return true;
+    }
+    console.log(`TypeScript ${plan.version}: ${plan.reason}.`);
+    return install(plan.version);
   }
   const { version } = await chooseVersion();
   return version !== undefined && install(version);

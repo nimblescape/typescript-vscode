@@ -13,6 +13,7 @@
 //   ts init                        write tsconfig.json
 //   ts install, ts i               install the packages of the project, or without a package.json TypeScript globally
 //   ts install --global, ts i -g   install TypeScript globally (in a terminal: select the version from a list)
+//   ts install --global --dry-run  print what ts install --global would do without a terminal, and install nothing
 //   ts completion <shell>          print the Tab completion script
 //
 // A command word stands first (args.ts); options stand before the file; every word after the file goes to the
@@ -25,7 +26,7 @@ import { parseArguments } from './args.ts';
 import { checkProject, compile, projectOfFile } from './compile.ts';
 import { completionScript } from './completion.ts';
 import { init } from './init.ts';
-import { installTypeScript, offerInstall, offerUpgrade } from './install.ts';
+import { dryRunInstall, installTypeScript, offerInstall, offerUpgrade } from './install.ts';
 import { helpText, type Shell } from './options.ts';
 import { ensurePackages, installProject } from './packages.ts';
 import { createRunFolder, DEBUG_VARIABLE, removeRunFolder, run, TsError } from './run.ts';
@@ -93,6 +94,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (command.install) {
+    if (command.dryRun) return dryRunInstall();
     const project = command.global ? undefined : installProject(process.cwd());
     return (project ?? (await installTypeScript())) ? 0 : 1;
   }

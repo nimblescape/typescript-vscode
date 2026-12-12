@@ -16,12 +16,12 @@ import { keysLine, listKeys, listLines, moveInList, windowTop } from '../../src/
 import { outputFile, projectOfFile, temporaryConfig, typeRoots, type Job } from '../../src/cli/compile.ts';
 import { completionScript } from '../../src/cli/completion.ts';
 import { adapt } from '../../src/cli/init.ts';
-import { compareVersions, isOfferedVersion, npmLockTypeScript, offeredVersions, pnpmLockTypeScript, versionChoices } from '../../src/cli/install.ts';
+import { compareVersions, isOfferedVersion, npmLockTypeScript, offeredVersions, planGlobal, planLine, pnpmLockTypeScript, versionChoices } from '../../src/cli/install.ts';
 import { parseJsonc } from '../../src/cli/jsonc.ts';
 import { COMMANDS, helpText, OPTIONS, SHELLS } from '../../src/cli/options.ts';
 import { missingPackages } from '../../src/cli/packages.ts';
 import { removeStaleRuns, runName } from '../../src/cli/run.ts';
-import { findGlobal, findTypeScript } from '../../src/cli/typescript.ts';
+import { findGlobal, findTypeScript, type TypeScriptInstall } from '../../src/cli/typescript.ts';
 import { DEFAULT_COMPILER_OPTIONS, findUp, hasBrowserTypes, isTsProject, rootPackageJson } from '../../src/defaults.ts';
 
 const folders: string[] = [];
@@ -74,6 +74,15 @@ describe('the command line', () => {
     expect(parseArguments(['install', 'typescript'])).toBe('ts install takes no file. See ts --help.');
   });
 
+  it('reads --dry-run only together with ts install --global, in any order', () => {
+    expect(parseArguments(['install', '--global'])).toMatchObject({ dryRun: false });
+    for (const args of [['install', '--global', '--dry-run'], ['i', '--dry-run', '-g']]) expect(parseArguments(args)).toMatchObject({ install: true, global: true, dryRun: true });
+    for (const args of [['install', '--dry-run'], ['--dry-run'], ['check', '--dry-run'], ['--dry-run', 'main.ts']]) {
+      expect(parseArguments(args)).toBe('--dry-run works only with ts install --global. See ts --help.');
+    }
+    expect(parseArguments(['main.ts', '--dry-run'])).toMatchObject({ dryRun: false, file: 'main.ts', args: ['--dry-run'] });
+  });
+
   it('reads completion with its shell and refuses an unknown shell or option', () => {
     expect(parseArguments(['completion', 'zsh'])).toMatchObject({ completion: 'zsh' });
     expect(parseArguments(['completion', 'tcsh'])).toBe('ts completion needs one of: bash, zsh, fish.');
@@ -89,6 +98,8 @@ describe('the command line', () => {
   it('names every command and every option in the help and in each completion script', () => {
     const help = helpText('1.2.3');
     expect(help).toContain('ts 1.2.3');
+    // An option that needs another one stands after it.
+    expect(help).toContain('ts install --global --dry-run ');
     for (const command of COMMANDS) {
       expect(help).toContain(`ts ${command.name}`);
       for (const alias of command.aliases ?? []) expect(help).toContain(`ts ${alias}`);
@@ -144,6 +155,40 @@ describe('ts init', () => {
     expect(settings).toMatchObject({ lib: ['esnext'], types: ['node'], module: 'nodenext', rewriteRelativeImportExtensions: true });
     expect(settings?.plugins).toEqual([{ name: 'nimblescape-typescript-plugin' }]);
     expect(isTsProject(settings?.plugins)).toBe(true);
+  });
+});
+
+describe('ts install --global without a terminal', () => {
+  const global = (version: string): TypeScriptInstall => ({ folder: '/usr/lib/node_modules/typescript', version, major: Number.parseInt(version, 10), source: 'global' });
+  const vscode = { version: '6.0.3', reason: 'the TypeScript of VS Code 1.150.0', online: true };
+  const offline = { version: '6.0.3', reason: 'the TypeScript of VS Code when this ts was built; offline', online: false };
+
+  it('runs no npm when the global TypeScript has the default version', () => {
+    expect(planGlobal(vscode, global('6.0.3'))).toEqual({ install: false, version: '6.0.3', reason: vscode.reason, installed: '6.0.3' });
+    expect(planGlobal(offline, global('6.0.3'))).toMatchObject({ install: false, version: '6.0.3' });
+  });
+
+  it('installs the version of VS Code over another one, older or newer, and when there is none', () => {
+    for (const installed of ['6.0.2', '5.9.3', '7.0.2']) expect(planGlobal(vscode, global(installed))).toEqual({ install: true, version: '6.0.3', reason: vscode.reason, installed });
+    expect(planGlobal(vscode, undefined)).toEqual({ install: true, version: '6.0.3', reason: vscode.reason, installed: undefined });
+  });
+
+  it('keeps a newer global TypeScript when it could not read the TypeScript of VS Code, and upgrades an older one', () => {
+    expect(planGlobal(offline, global('7.0.2'))).toEqual({
+      install: false,
+      version: '7.0.2',
+      reason: 'newer than 6.0.3, the TypeScript of VS Code when this ts was built; offline',
+      installed: '7.0.2',
+    });
+    expect(planGlobal(offline, global('6.0.2'))).toMatchObject({ install: true, version: '6.0.3', installed: '6.0.2' });
+    expect(planGlobal(offline, global('5.9.3'))).toMatchObject({ install: true, version: '6.0.3' });
+    expect(planGlobal(offline, undefined)).toMatchObject({ install: true, version: '6.0.3' });
+  });
+
+  it('prints the plan of the dry run in one line: state, version after, version before, and why', () => {
+    expect(planLine(planGlobal(vscode, global('6.0.3')))).toBe('current 6.0.3 6.0.3 (the TypeScript of VS Code 1.150.0)');
+    expect(planLine(planGlobal(vscode, global('6.0.2')))).toBe('install 6.0.3 6.0.2 (the TypeScript of VS Code 1.150.0)');
+    expect(planLine(planGlobal(vscode, undefined))).toBe('install 6.0.3 none (the TypeScript of VS Code 1.150.0)');
   });
 });
 
@@ -439,7 +484,83 @@ describe('the network for the install question', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.doUnmock('../../src/cli/ask.ts');
+    vi.doUnmock('../../src/cli/typescript.ts');
+    vi.doUnmock('../../src/cli/npm.ts');
     vi.resetModules();
+  });
+
+  /** A network with the newest VS Code 1.150.0, whose pnpm-lock.yaml names TypeScript 6.0.3; other files answer 404. */
+  function vscodeNetwork(): void {
+    const lock = 'importers:\n\n  extensions:\n    dependencies:\n      typescript:\n        specifier: ^6.0.3\n        version: 6.0.3\n';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === 'https://update.code.visualstudio.com/api/releases/stable') return Response.json(['1.150.0', '1.149.1']);
+        if (url === 'https://raw.githubusercontent.com/microsoft/vscode/1.150.0/pnpm-lock.yaml') return new Response(lock);
+        return new Response('404: Not Found', { status: 404 });
+      }),
+    );
+  }
+
+  /** install.ts without a terminal, with a global TypeScript of `version`, and with a spy in place of npm. */
+  async function withoutTerminal(version: string | undefined) {
+    vi.resetModules();
+    vi.doMock('../../src/cli/ask.ts', async (original) => ({ ...(await original<object>()), canAsk: () => false }));
+    vi.doMock('../../src/cli/typescript.ts', async (original) => ({
+      ...(await original<object>()),
+      globalTypeScript: () => (version === undefined ? undefined : { folder: '/usr/lib/node_modules/typescript', version, major: Number.parseInt(version, 10), source: 'global' }),
+    }));
+    const runNpm = vi.fn(() => 0);
+    vi.doMock('../../src/cli/npm.ts', async (original) => ({ ...(await original<object>()), runNpm }));
+    vi.stubGlobal('BUNDLED_TYPESCRIPT', '6.0.2');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: string) => void lines.push(line));
+    return { install: await import('../../src/cli/install.ts'), runNpm, lines };
+  }
+
+  it('runs no npm without a terminal when the global TypeScript has the version of VS Code', async () => {
+    vscodeNetwork();
+    const { install, runNpm, lines } = await withoutTerminal('6.0.3');
+    expect(await install.installTypeScript()).toBe(true);
+    expect(runNpm).not.toHaveBeenCalled();
+    expect(lines).toEqual(['TypeScript 6.0.3 is installed globally: the TypeScript of VS Code 1.150.0.']);
+  });
+
+  it('runs npm without a terminal when the global TypeScript has another version', async () => {
+    vscodeNetwork();
+    const { install, runNpm, lines } = await withoutTerminal('6.0.2');
+    expect(await install.installTypeScript()).toBe(true);
+    expect(runNpm).toHaveBeenCalledWith(['install', '--global', 'typescript@6.0.3']);
+    expect(lines).toEqual(['TypeScript 6.0.3: the TypeScript of VS Code 1.150.0.', '> npm install --global typescript@6.0.3']);
+  });
+
+  it('prints the plan with --dry-run, ends with 0 or 100, and runs no npm', async () => {
+    vscodeNetwork();
+    const current = await withoutTerminal('6.0.3');
+    expect(await current.install.dryRunInstall()).toBe(0);
+    expect(current.lines).toEqual(['current 6.0.3 6.0.3 (the TypeScript of VS Code 1.150.0)']);
+    for (const [version, line] of [
+      ['6.0.2', 'install 6.0.3 6.0.2 (the TypeScript of VS Code 1.150.0)'],
+      [undefined, 'install 6.0.3 none (the TypeScript of VS Code 1.150.0)'],
+    ] as const) {
+      const other = await withoutTerminal(version);
+      expect(other.install.WOULD_INSTALL).toBe(100);
+      expect(await other.install.dryRunInstall()).toBe(100);
+      expect(other.lines).toEqual([line]);
+      expect(other.runNpm).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps a newer global TypeScript when GitHub does not answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('404: Not Found', { status: 404 })));
+    const { install, runNpm, lines } = await withoutTerminal('6.0.3');
+    expect(await install.dryRunInstall()).toBe(0);
+    expect(await install.installTypeScript()).toBe(true);
+    expect(runNpm).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      'current 6.0.3 6.0.3 (newer than 6.0.2, the TypeScript of VS Code when this ts was built; offline)',
+      'TypeScript 6.0.3 is installed globally: newer than 6.0.2, the TypeScript of VS Code when this ts was built; offline.',
+    ]);
   });
 
   it('is not asked without a terminal, when ts only prints the install command', async () => {

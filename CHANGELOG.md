@@ -3,6 +3,25 @@
 Each section lists the changes of one released version. The release workflow
 takes the section of a version as the notes of its GitHub release.
 
+## 0.3.6
+
+**`ts install --global` runs no npm when nothing changes.** Without a
+terminal, for example in a script that updates a computer, `ts install
+--global` ran `npm install --global typescript@<version>` each time, some
+3 to 4 seconds, also when the global TypeScript had that version already.
+Now it prints `TypeScript <version> is installed globally` and runs no npm.
+When `ts` cannot read the TypeScript of VS Code, a global TypeScript newer
+than the one of the build of `ts` stays, instead of being replaced by an
+older one. In a terminal, the list of versions is the same as before.
+
+**`ts install --global --dry-run`.** The new option prints what
+`ts install --global` would do without a terminal, and installs nothing:
+one line `<state> <version> <installed> (<reason>)`, for example
+`install 6.0.4 6.0.3 (the TypeScript of VS Code 1.151.0)` with the exit
+code 100, or `current 6.0.3 6.0.3 (the TypeScript of VS Code 1.150.0)` with
+the exit code 0. A script can show the change of TypeScript only when there
+is one (see [Updates in a script](https://github.com/nimblescape/typescript-vscode/blob/main/cli/README.md#updates-in-a-script)).
+
 ## 0.3.5
 
 **The packages of a course install on Windows.** When `package.json`

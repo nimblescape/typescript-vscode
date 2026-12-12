@@ -13,6 +13,8 @@ export interface Command {
   init: boolean;
   install: boolean;
   global: boolean;
+  /** `ts install --global --dry-run`: print what the install would do, and install nothing. */
+  dryRun: boolean;
   completion?: string;
   version: boolean;
   help: boolean;
@@ -26,7 +28,7 @@ const KNOWN = new Set(OPTIONS.flatMap((option) => [option.name, option.short].fi
 
 /** Reads the command word or the options before the file, the file, and the arguments of the program. */
 export function parseArguments(argv: readonly string[]): Command | string {
-  const command: Command = { check: false, init: false, install: false, global: false, version: false, help: false, args: [] };
+  const command: Command = { check: false, init: false, install: false, global: false, dryRun: false, version: false, help: false, args: [] };
   const verb = argv.length > 0 ? VERBS.get(argv[0]) : undefined;
   let i = verb === undefined ? 0 : 1;
   if (verb === 'check') command.check = true;
@@ -51,10 +53,12 @@ export function parseArguments(argv: readonly string[]): Command | string {
     }
     if ((word === '--global' || word === '-g') && verb === 'install') command.global = true;
     else if (word === '--global' || word === '-g') return `${word} works only with ts install. See ts --help.`;
+    else if (word === '--dry-run') command.dryRun = true;
     else if (!KNOWN.has(word)) return `Unknown option ${word}. See ts --help.`;
     else if (word === '--version' || word === '-v') command.version = true;
     else if (word === '--help' || word === '-h') command.help = true;
   }
   if (command.file !== undefined && verb !== undefined && verb !== 'check') return `ts ${verb} takes no file. See ts --help.`;
+  if (command.dryRun && !command.global) return '--dry-run works only with ts install --global. See ts --help.';
   return command;
 }

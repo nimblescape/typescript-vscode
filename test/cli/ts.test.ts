@@ -510,8 +510,15 @@ describe('ts install', () => {
     expect(npm.calls()).toEqual([`${folder} ci`, `${folder} install`]);
   });
 
-  it('installs TypeScript globally without a package.json, when the package.json lists no packages, and with --global or -g', () => {
+  it('installs TypeScript globally without a package.json, when the package.json lists no packages, and with --global or -g, as --dry-run says', () => {
     const npm = fakeNpm();
+    const installs = () => npm.calls().filter((call) => call.includes(' install --global '));
+    // Whether npm runs depends on the global TypeScript of this computer and on the network: the dry run says which.
+    const plan = runTs(os.tmpdir(), ['install', '--global', '--dry-run'], '', npm.environment);
+    expect(plan.stdout).toMatch(/^(install|current) \d+\.\d+\.\d+\S* \S+ \(.+\)\n$/);
+    const [state, version] = plan.stdout.split(' ');
+    expect(plan.code).toBe(state === 'install' ? 100 : 0);
+    expect(installs()).toEqual([]);
     const project = { 'package.json': JSON.stringify({ devDependencies: { shout: '1.0.0' } }) };
     const cases: [Record<string, string>, string[]][] = [
       [{}, ['install']],
@@ -521,9 +528,12 @@ describe('ts install', () => {
     ];
     for (const [files, args] of cases) {
       const folder = tree(files);
-      expect(runTs(folder, args, '', npm.environment).code).toBe(0);
-      expect(npm.calls().at(-1)).toMatch(new RegExp(`^${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} install --global typescript@\\d+\\.\\d+\\.\\d+$`));
+      const result = runTs(folder, args, '', npm.environment);
+      expect(result.code).toBe(0);
+      if (state === 'install') expect(installs().at(-1)).toBe(`${folder} install --global typescript@${version}`);
+      else expect(result.stdout).toContain(`TypeScript ${version} is installed globally: `);
     }
+    expect(installs()).toHaveLength(state === 'install' ? cases.length : 0);
   });
 });
 

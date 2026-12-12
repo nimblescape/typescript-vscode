@@ -11,6 +11,8 @@ export interface Option {
   readonly name: string;
   /** A short form of the option, for example `-h`. */
   readonly short?: string;
+  /** The option that this option needs, which the help names before it, for example `--global` for `--dry-run`. */
+  readonly needs?: string;
   /** One line for the help and for the Tab completion. No brackets, colons or quotes: zsh reads them as syntax. */
   readonly description: string;
 }
@@ -41,7 +43,10 @@ export const COMMANDS: readonly Verb[] = [
   {
     name: 'install',
     aliases: ['i'],
-    options: [{ name: '--global', short: '-g', description: 'install TypeScript globally, in a terminal from a list of versions' }],
+    options: [
+      { name: '--global', short: '-g', description: 'install TypeScript globally, in a terminal from a list of versions' },
+      { name: '--dry-run', needs: '--global', description: 'print what ts install --global would do without a terminal, and install nothing' },
+    ],
     description: 'install the packages of this project, or TypeScript globally',
   },
   { name: 'completion', argument: '<shell>', values: SHELLS, description: 'print the Tab completion script for bash, zsh or fish' },
@@ -60,7 +65,10 @@ export function helpText(version: string): string {
       const short = command.aliases?.[0];
       return [
         [`ts ${command.name}${command.argument ? ` ${command.argument}` : ''}${short ? `, ts ${short}` : ''}`, command.description],
-        ...(command.options ?? []).map((option) => [`ts ${command.name} ${option.name}${option.short ? `, ts ${short ?? command.name} ${option.short}` : ''}`, option.description]),
+        ...(command.options ?? []).map((option) => {
+          const needs = option.needs ? `${option.needs} ` : '';
+          return [`ts ${command.name} ${needs}${option.name}${option.short ? `, ts ${short ?? command.name} ${option.short}` : ''}`, option.description];
+        }),
       ];
     }),
     ...OPTIONS.map((option) => [`ts ${option.name}, ts ${option.short}`, option.description]),

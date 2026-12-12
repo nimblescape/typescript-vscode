@@ -49,7 +49,8 @@ ts install           # installs the packages of this project
 | `ts check [file]` | Checks the file and runs nothing. Without a file, `ts` checks `main.ts` of the current folder, and without `main.ts` the project of the `tsconfig.json` of the current folder. A project with `references`, such as a Vite project, is checked as `tsc --build` checks it, so `tsc` writes what its `tsconfig` files say: in a Vite project only the `.tsbuildinfo` files in `node_modules/.tmp/`, in a project without `noEmit` also the compiled files. |
 | `ts init` | Writes a `tsconfig.json` into the current folder: the file of `tsc --init`, with the settings for Node.js (`lib` `esnext`, the types of Node.js and `rewriteRelativeImportExtensions`), with the entry `"plugins": [{ "name": "nimblescape-typescript-plugin" }]`, which marks a project of `ts` (see [Projects with a tsconfig.json](#projects-with-a-tsconfigjson)), and without `noUncheckedIndexedAccess`. When the folder cannot find the types of Node.js, it also writes a `package.json` with `"type": "module"` (when the folder and the folders above have none) and asks to run `npm install --save-dev @types/node`, which adds the types to that file: a `package.json` that npm writes itself has no `"type"`, which would make every file CommonJS. With TypeScript 7, it always writes that `package.json` when there is none (see [Limits](#limits)). It replaces no existing file. |
 | `ts install`, `ts i` | Installs what `ts` uses in the current folder. When the nearest `package.json` lists packages, it runs `npm ci` in its folder (with a `package-lock.json`, else `npm install`), without a question (see [Packages](#packages)). Without such a `package.json`, it installs TypeScript globally as `ts install --global` does. |
-| `ts install --global`, `ts i -g` | In a terminal, shows the list of versions (see [Which TypeScript](#which-typescript)) and installs the selected one globally with `npm install --global typescript@<version>`; Esc cancels. Without a terminal, it installs the TypeScript of the newest VS Code without a question. It works the same inside a project. |
+| `ts install --global`, `ts i -g` | In a terminal, shows the list of versions (see [Which TypeScript](#which-typescript)) and installs the selected one globally with `npm install --global typescript@<version>`; Esc cancels. Without a terminal, it installs the TypeScript of the newest VS Code without a question, and runs no npm when the global TypeScript has that version already. It works the same inside a project. |
+| `ts install --global --dry-run` | Prints in one line what `ts install --global` would do without a terminal, also in a terminal, and installs nothing (see [Updates in a script](#updates-in-a-script)). |
 | `ts completion <shell>` | Prints the Tab completion script for `bash`, `zsh` or `fish` (see [Tab completion](#tab-completion)). |
 | `ts --version`, `ts -v` | Prints the versions of `ts`, of the TypeScript that `ts` uses and of Node.js. |
 | `ts --help`, `ts -h` | Prints the help. |
@@ -172,7 +173,40 @@ and ends with 1.
 `ts install --global` shows the same list at any time, also when a
 TypeScript is installed, for example to change to another version, and
 `ts install` does so outside a project. Without a terminal, both install
-the recommended version without a question.
+the recommended version without a question. When the global TypeScript has
+that version already, they print so and run no npm. When `ts` cannot read
+the TypeScript of VS Code, the recommended version is the one of the build
+of `ts`, and a global TypeScript that is newer stays: a failed request
+installs no older TypeScript.
+
+### Updates in a script
+
+A script that keeps a computer up to date, for example after
+`npm install --global @nimblescape/typescript`, can ask first whether
+`ts install --global` would change the global TypeScript, without a
+question and without an install:
+
+```sh
+ts install --global --dry-run
+```
+
+It prints one line, `<state> <version> <installed> (<reason>)`, and installs
+nothing, in a terminal too:
+
+| Line | Exit code | Meaning |
+| --- | --- | --- |
+| `current 6.0.3 6.0.3 (the TypeScript of VS Code 1.150.0)` | 0 | The global TypeScript has the recommended version; `ts install --global` runs no npm. |
+| `install 6.0.4 6.0.3 (the TypeScript of VS Code 1.151.0)` | 100 | `ts install --global` without a terminal would install 6.0.4 over 6.0.3. |
+| `install 6.0.3 none (the TypeScript of VS Code 1.150.0)` | 100 | There is no global TypeScript; `ts install --global` would install 6.0.3. |
+
+The first word is `current` or `install`. The second is the version of the
+global TypeScript after `ts install --global`, the third the version now, or
+`none`. The text in brackets says where the version comes from; it may
+change between releases of `ts`. Any other exit code is an error: 2 for a
+wrong command line, 1 for every other one. `--dry-run` asks the network as
+`ts install --global` does (see [Which TypeScript](#which-typescript)), so a
+script that then runs `ts install --global` gets the same version, unless the
+answers of the network change in between.
 
 ## Packages
 
@@ -199,7 +233,7 @@ except what `tsc --build` writes for `ts check` of a project with
 
 The completion script completes the commands, the options and the
 TypeScript files of the folder, and after a command its argument: a
-TypeScript file after `ts check`, `--global` after `ts install`, a shell
+TypeScript file after `ts check`, `--global` and `--dry-run` after `ts install`, a shell
 after `ts completion`. Add one line to the start file of your shell: for bash to
 `~/.bashrc`, for zsh to `~/.zshrc` after `compinit`, for fish to
 `~/.config/fish/config.fish`.

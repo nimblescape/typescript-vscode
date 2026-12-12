@@ -117,6 +117,11 @@ export function findGlobal(folders: readonly string[], npmFolder: () => string |
   return found && found.major >= MINIMUM_MAJOR ? found : (old ?? found);
 }
 
+/** The global TypeScript that ts uses outside a project and outside VS Code, and that `ts install --global` replaces. */
+export function globalTypeScript(): TypeScriptInstall | undefined {
+  return findGlobal(globalFolders(), npmGlobalFolder);
+}
+
 export type Lookup =
   | { readonly found: TypeScriptInstall }
   /** The project lists typescript, but it is not installed: npm ci helps (packages.ts asks before). */
@@ -137,7 +142,7 @@ export function findTypeScript(folder: string, environment: NodeJS.ProcessEnv = 
     const found = typeScriptAt(vscode, 'vscode');
     if (found) return { found };
   }
-  const found = findGlobal(globalFolders(), npmGlobalFolder);
+  const found = globalTypeScript();
   return found ? { found } : { none: true };
 }
 

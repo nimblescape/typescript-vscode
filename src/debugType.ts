@@ -174,7 +174,8 @@ function inWorkspaceFolder(file: string, folder: vscode.WorkspaceFolder): boolea
  * the temporary folder of the system for a program without package.json. js-debug 1.151 (VS Code 1.151) reads the
  * folders of outFiles and resolveSourceMapLocations when the session starts: when the folder of the runs does not exist
  * then, js-debug takes no source map from it later, and no breakpoint of a .ts file binds. ts creates the folder only
- * when it starts, and deletes it after the run only when it created it, so the folder stays for the next sessions.
+ * when it starts; it keeps the one in the temporary folder, and deletes another one after the run only when it created
+ * it, so the folder stays for the next sessions.
  * Inside the workspace folder, js-debug finds the source maps also without it, and the folder of the project stays as
  * it is (no node_modules/ that ts did not need). An error, such as a folder of another user, stays for ts, which
  * reports it.

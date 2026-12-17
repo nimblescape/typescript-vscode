@@ -137,6 +137,8 @@ describe('ts in a folder without tsconfig.json and package.json', () => {
     expect(runTs(folder, ['main.ts']).code).toBe(0);
     expect(fs.existsSync(cache) ? fs.readdirSync(cache) : []).toEqual(before);
     expect(fs.readdirSync(folder)).toEqual(['main.ts']);
+    // The folder of the runs in the temporary folder stays, for the debug type ts (src/debugType.ts).
+    expect(fs.statSync(cache).isDirectory()).toBe(true);
   });
 
   it('deletes only folders of earlier runs, also when node_modules/.cache/ts is a symbolic link to another folder', () => {

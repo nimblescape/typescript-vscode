@@ -177,9 +177,15 @@ export function createCacheFolder(project: Project): string | undefined {
   return made === undefined ? undefined : realPath(made);
 }
 
-/** Creates the folder of a run; returns it and the first folder that it had to create, for the cleanup. */
+/**
+ * Creates the folder of a run; returns it and the first folder that it had to create, for the cleanup. The folder of
+ * the runs in the temporary folder of the system stays: the debug type ts creates it before a session (debugType.ts),
+ * because js-debug finds no source map in a folder that did not exist at the start of the session, and a run that ends
+ * must not delete it while such a session starts.
+ */
 export function createRunFolder(project: Project): { folder: string; created: string | undefined } {
-  const created = createCacheFolder(project);
+  const made = createCacheFolder(project);
+  const created = project.packageRoot === undefined ? undefined : made;
   const cache = realCacheFolder(project);
   removeStaleRuns(cache);
   const folder = path.join(cache, runName());

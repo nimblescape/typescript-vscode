@@ -138,6 +138,14 @@ describe('the configuration of js-debug', () => {
       // A project outside the workspace folder gets its folder of the runs.
       resolve(path.join(root, 'other'));
       expect(fs.statSync(path.join(root, 'other', 'node_modules', '.cache', 'ts')).isDirectory()).toBe(true);
+      // The folder in the temporary folder also when the workspace folder holds the temporary folder (a home folder).
+      fs.rmSync(shared, { recursive: true });
+      const home = { uri: { fsPath: root }, name: 'home', index: 0 };
+      provider.resolveDebugConfigurationWithSubstitutedVariables(home as never, {
+        ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd: path.join(root, 'course', 'loose') },
+        ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
+      });
+      expect(fs.statSync(shared).isDirectory()).toBe(true);
       // A workspace folder that does not exist anymore counts as another folder.
       fs.rmSync(shared, { recursive: true });
       const gone = { uri: { fsPath: path.join(root, 'gone') }, name: 'gone', index: 0 };

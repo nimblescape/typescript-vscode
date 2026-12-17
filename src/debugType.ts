@@ -37,8 +37,8 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { projectOfFile } from './cli/compile.ts';
-import { DEBUG_VARIABLE, realCacheFolder, realPath, STOP_ON_ENTRY } from './cli/run.ts';
+import { projectOfFile, type Project } from './cli/compile.ts';
+import { createCacheFolder, DEBUG_VARIABLE, realCacheFolder, realPath, STOP_ON_ENTRY } from './cli/run.ts';
 import { tsCommand, tsVariables } from './environment.ts';
 
 export const DEBUG_TYPE = 'ts';
@@ -154,6 +154,31 @@ export class TsConfigurationProvider implements vscode.DebugConfigurationProvide
   }
 }
 
+/** True when a path lies in the folder, or is the folder; both are real paths. */
+function inFolder(file: string, folder: string): boolean {
+  const relative = path.relative(folder, file);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/**
+ * Creates the folder of the runs before js-debug starts, when it lies outside the workspace folder, such as the one in
+ * the temporary folder of the system for a program without package.json. js-debug 1.151 (VS Code 1.151) reads the
+ * folders of outFiles and resolveSourceMapLocations when the session starts: when the folder of the runs does not exist
+ * then, js-debug takes no source map from it later, and no breakpoint of a .ts file binds. ts creates the folder only
+ * when it starts, and deletes it after the run only when it created it, so the folder stays for the next sessions.
+ * Inside the workspace folder, js-debug finds the source maps also without it, and the folder of the project stays as
+ * it is (no node_modules/ that ts did not need). An error, such as a folder of another user, stays for ts, which
+ * reports it.
+ */
+function prepareRunFolder(project: Project, runs: string, folder: vscode.WorkspaceFolder | undefined): void {
+  try {
+    if (folder !== undefined && inFolder(runs, realPath(folder.uri.fsPath))) return;
+    createCacheFolder(project);
+  } catch {
+    // ts reports the error when it starts.
+  }
+}
+
 /**
  * Completes the configuration of js-debug with the folder of the runs of the program, after VS Code replaced the
  * variables of the configuration: as a real path, because a symbolic link named node_modules may point to a folder of
@@ -168,7 +193,9 @@ export class RunFolderProvider implements vscode.DebugConfigurationProvider {
     const program: unknown = Array.isArray(config.args) ? config.args[0] : undefined;
     if (config[MARKER] !== true || typeof program !== 'string') return config;
     const base = typeof config.cwd === 'string' ? config.cwd : (folder?.uri.fsPath ?? process.cwd());
-    const runs = realCacheFolder(projectOfFile(path.resolve(base, program)));
+    const project = projectOfFile(path.resolve(base, program));
+    const runs = realCacheFolder(project);
+    prepareRunFolder(project, runs, folder);
     const add = (list: unknown, pattern: string): unknown => (Array.isArray(list) ? [...list, pattern] : list);
     return {
       ...config,

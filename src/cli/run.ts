@@ -165,15 +165,22 @@ function ownFolder(folder: string, link: string): void {
   if ((stat.mode & 0o077) !== 0) fs.chmodSync(folder, 0o700);
 }
 
+/**
+ * Creates the folder of the folders of the runs, when it does not exist; returns the first folder that it had to
+ * create, as a real path, or undefined. The folder in the temporary folder of the system is for this user only: no
+ * other user may write the output between the check and the run.
+ */
+export function createCacheFolder(project: Project): string | undefined {
+  const shared = project.packageRoot === undefined;
+  const made = fs.mkdirSync(cacheFolder(project), { recursive: true, mode: shared ? 0o700 : 0o777 });
+  if (shared) ownFolder(realCacheFolder(project), cacheFolder(project));
+  return made === undefined ? undefined : realPath(made);
+}
+
 /** Creates the folder of a run; returns it and the first folder that it had to create, for the cleanup. */
 export function createRunFolder(project: Project): { folder: string; created: string | undefined } {
-  const shared = project.packageRoot === undefined;
-  // The folder in the temporary folder of the system is for this user only: no other user may write the output
-  // between the check and the run.
-  const made = fs.mkdirSync(cacheFolder(project), { recursive: true, mode: shared ? 0o700 : 0o777 });
+  const created = createCacheFolder(project);
   const cache = realCacheFolder(project);
-  if (shared) ownFolder(cache, cacheFolder(project));
-  const created = made === undefined ? undefined : realPath(made);
   removeStaleRuns(cache);
   const folder = path.join(cache, runName());
   fs.mkdirSync(folder);

@@ -8,7 +8,7 @@
 // server, which the tests read, and for the run "workspace-typescript" the TypeScript of the examples
 // (typescript.tsdk), as the settings of a course container set it. And it writes the workspace of the run "loose" in
 // the temporary folder of the system (LOOSE_WORKSPACE of .vscode-test.mjs), so that no package.json of this repository
-// lies above it.
+// lies above it, and a project next to it (outside/).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,8 +90,13 @@ const debugFiles = {
   'commonjs/main.ts': program,
   'commonjs/dog.ts': dog,
   'commonjs/sort.ts': sort,
+  // A project next to the workspace folder, outside of it, which a configuration names with its full path.
+  '../outside/package.json': `${JSON.stringify({ name: 'outside', private: true, type: 'module' }, null, 2)}\n`,
+  '../outside/main.ts': program,
+  '../outside/dog.ts': dog,
 };
 fs.rmSync(LOOSE_WORKSPACE, { recursive: true, force: true });
+fs.rmSync(path.join(LOOSE_WORKSPACE, '..', 'outside'), { recursive: true, force: true });
 for (const [name, text] of Object.entries(debugFiles)) {
   fs.mkdirSync(path.dirname(path.join(LOOSE_WORKSPACE, name)), { recursive: true });
   fs.writeFileSync(path.join(LOOSE_WORKSPACE, name), text);

@@ -109,6 +109,46 @@ describe('the configuration of js-debug', () => {
     expect(provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config)).toBe(config);
   });
 
+  it('creates the folder of the runs before the session only outside the workspace folder, and leaves an error to ts', async () => {
+    const { MARKER, RunFolderProvider } = await import('../../src/debugType.ts');
+    const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-runs-')));
+    folders.push(root);
+    for (const name of ['course/loose', 'course/project', 'other', 'temp']) fs.mkdirSync(path.join(root, name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'course', 'project', 'package.json'), '{}');
+    fs.writeFileSync(path.join(root, 'other', 'package.json'), '{}');
+    // os.tmpdir() reads TMPDIR, and on Windows TEMP and TMP.
+    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, path.join(root, 'temp'));
+    try {
+      const course = { uri: { fsPath: path.join(root, 'course') }, name: 'course', index: 0 };
+      const provider = new RunFolderProvider();
+      const resolve = (cwd: string) =>
+        provider.resolveDebugConfigurationWithSubstitutedVariables(course as never, {
+          ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd },
+          ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
+        });
+      const user = typeof process.getuid === 'function' ? process.getuid() : os.userInfo().username;
+      const shared = path.join(root, 'temp', `nimblescape-ts-${user}`);
+      // A program without package.json: the folder of the runs in the temporary folder, for this user only.
+      expect(resolve(path.join(root, 'course', 'loose')).outFiles).toEqual([path.join(shared, '**', '*.(m|c|)js')]);
+      expect(fs.statSync(shared).isDirectory()).toBe(true);
+      if (process.platform !== 'win32') expect(fs.statSync(shared).mode & 0o777).toBe(0o700);
+      // A project in the workspace folder gets no node_modules/ before ts needs it.
+      resolve(path.join(root, 'course', 'project'));
+      expect(fs.existsSync(path.join(root, 'course', 'project', 'node_modules'))).toBe(false);
+      // A project outside the workspace folder gets its folder of the runs.
+      resolve(path.join(root, 'other'));
+      expect(fs.statSync(path.join(root, 'other', 'node_modules', '.cache', 'ts')).isDirectory()).toBe(true);
+      // A symbolic link in the place of the folder in the temporary folder: the session starts, and ts reports it.
+      if (process.platform !== 'win32') {
+        fs.rmSync(shared, { recursive: true });
+        fs.symlinkSync(path.join(root, 'other'), shared);
+        expect(resolve(path.join(root, 'course', 'loose')).outFiles).toEqual([path.join(root, 'other', '**', '*.(m|c|)js')]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps every attribute that the configuration sets itself, and names no workspace folder without one', async () => {
     const { MARKER, nodeConfiguration } = await import('../../src/debugType.ts');
     const config = nodeConfiguration(

@@ -146,11 +146,12 @@ describe('the configuration of js-debug', () => {
         ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
       });
       expect(fs.statSync(shared).isDirectory()).toBe(true);
-      // A symbolic link in the place of the folder in the temporary folder: the session starts, and ts reports it.
+      // A symbolic link in the place of the folder in the temporary folder: the session starts, ts reports it, and
+      // js-debug takes no source maps from the folder that the link names.
       if (process.platform !== 'win32') {
         fs.rmSync(shared, { recursive: true });
         fs.symlinkSync(path.join(root, 'other'), shared);
-        expect(resolve(path.join(root, 'course', 'loose')).outFiles).toEqual([path.join(root, 'other', '**', '*.(m|c|)js')]);
+        expect(resolve(path.join(root, 'course', 'loose'))).toMatchObject({ outFiles: [], resolveSourceMapLocations: [] });
       }
     } finally {
       vi.unstubAllEnvs();

@@ -177,15 +177,16 @@ function inWorkspaceFolder(file: string, folder: vscode.WorkspaceFolder): boolea
  * when it starts; it keeps the one in the temporary folder, and deletes another one after the run only when it created
  * it, so the folder stays for the next sessions.
  * Inside the workspace folder, js-debug finds the source maps also without it, and the folder of the project stays as
- * it is (no node_modules/ that ts did not need). An error, such as a folder of another user, stays for ts, which
- * reports it.
+ * it is (no node_modules/ that ts did not need). False after an error, such as a folder of another user or a symbolic
+ * link in the temporary folder: ts reports it and runs nothing, and js-debug gets no source maps from that folder.
  */
-function prepareRunFolder(project: Project, runs: string, folder: vscode.WorkspaceFolder | undefined): void {
-  if (folder !== undefined && inWorkspaceFolder(runs, folder)) return;
+function prepareRunFolder(project: Project, runs: string, folder: vscode.WorkspaceFolder | undefined): boolean {
+  if (folder !== undefined && inWorkspaceFolder(runs, folder)) return true;
   try {
     createCacheFolder(project);
+    return true;
   } catch {
-    // ts reports the error when it starts.
+    return false;
   }
 }
 
@@ -205,7 +206,7 @@ export class RunFolderProvider implements vscode.DebugConfigurationProvider {
     const base = typeof config.cwd === 'string' ? config.cwd : (folder?.uri.fsPath ?? process.cwd());
     const project = projectOfFile(path.resolve(base, program));
     const runs = realCacheFolder(project);
-    prepareRunFolder(project, runs, folder);
+    if (!prepareRunFolder(project, runs, folder)) return config;
     const add = (list: unknown, pattern: string): unknown => (Array.isArray(list) ? [...list, pattern] : list);
     return {
       ...config,

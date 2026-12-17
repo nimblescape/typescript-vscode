@@ -5,7 +5,8 @@ takes the section of a version as the notes of its GitHub release.
 
 ## 0.3.6
 
-**Breakpoints work again in VS Code 1.151.** VS Code 1.151 comes with a
+**Breakpoints of a program without `package.json` work again in VS Code
+1.151.** VS Code 1.151 comes with a
 new version of its JavaScript debugger, which takes source maps only from
 folders that exist when the debug session starts. For a program without
 `package.json`, `ts` writes the compiled files into a folder in the

@@ -5,6 +5,17 @@ takes the section of a version as the notes of its GitHub release.
 
 ## 0.3.6
 
+**Breakpoints work again in VS Code 1.151.** VS Code 1.151 comes with a
+new version of its JavaScript debugger, which takes source maps only from
+folders that exist when the debug session starts. For a program without
+`package.json`, `ts` writes the compiled files into a folder in the
+temporary folder of the system, and it created this folder only when the
+program started. So in VS Code 1.151 a program of the debug type `ts`, also
+one that Mindbug runs, stopped at no breakpoint in a `.ts` file. The same
+happened for a project outside the open folder. Now the debug type `ts`
+creates this folder before the session starts, and the folder stays for
+the next sessions.
+
 **`ts install --global` runs no npm when nothing changes.** Without a
 terminal, for example in a script that updates a computer, `ts install
 --global` ran `npm install --global typescript@<version>` each time, some

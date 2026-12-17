@@ -8,7 +8,8 @@
 // of the system) has a folder without tsconfig.json and package.json, whose runs lie in the temporary folder, a
 // folder with a package.json, whose runs lie in its node_modules/.cache/ts/, a folder with a package.json whose
 // node_modules is a symbolic link to the folder store/packages/, and a folder with a package.json without "type", whose
-// programs are CommonJS. ts runs with the Node.js of the PATH and
+// programs are CommonJS; a project with a package.json lies next to the workspace folder. ts runs with the Node.js of
+// the PATH and
 // the TypeScript of VS Code. A tracker records the messages of js-debug: the output with "console": "internalConsole"
 // and "outputCapture": "std", and where the program pauses.
 
@@ -255,7 +256,8 @@ describe('the debug type ts', () => {
     }
   });
 
-  for (const folder of ['loose', 'project', 'linked', 'commonjs']) {
+  // ../outside is a project outside the workspace folder (scripts/build-vscode-tests.mjs).
+  for (const folder of ['loose', 'project', 'linked', 'commonjs', path.join('..', 'outside')]) {
     it(`stops at the breakpoints of the .ts files, in the folder "${folder}"`, async () => {
       const main = vscode.Uri.file(file(folder, 'main.ts'));
       const dog = vscode.Uri.file(file(folder, 'dog.ts'));
@@ -272,8 +274,10 @@ describe('the debug type ts', () => {
       assert.deepEqual([second.reason, fs.realpathSync(second.file), second.line], ['breakpoint', fs.realpathSync(dog.fsPath), 4]);
       await continueToEnd(second, ended);
       assert.match(output(), /Rex: Woof/);
-      // ts deletes the folder of the run, and the folders that it created for it.
+      // ts deletes the folder of the run, and the folders that it created for it. Outside the workspace folder, the
+      // debug type created the folder of the runs before the session, and it stays.
       if (folder === 'linked') assert.deepEqual(fs.readdirSync(file('store', 'packages')), ['.keep']);
+      else if (folder.endsWith('outside')) assert.deepEqual(fs.readdirSync(file(folder, 'node_modules', '.cache', 'ts')), []);
       else assert.equal(fs.existsSync(file(folder, 'node_modules')), false);
     });
   }

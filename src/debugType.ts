@@ -170,8 +170,10 @@ function inWorkspaceFolder(file: string, folder: vscode.WorkspaceFolder): boolea
 }
 
 /**
- * Creates the folder of the runs before js-debug starts, when it lies outside the workspace folder, such as the one in
- * the temporary folder of the system for a program without package.json. js-debug 1.151 (VS Code 1.151) reads the
+ * Creates the folder of the runs before js-debug starts: always the one in the temporary folder of the system (a
+ * program without package.json), also when an open folder holds the temporary folder, and the one of a project when it
+ * lies outside the workspace folder of the session (for example in another folder of a multi-root workspace, where
+ * ${workspaceFolder} of the configuration names another folder). js-debug 1.151 (VS Code 1.151) reads the
  * folders of outFiles and resolveSourceMapLocations when the session starts: when the folder of the runs does not exist
  * then, js-debug takes no source map from it later, and no breakpoint of a .ts file binds. ts creates the folder only
  * when it starts; it keeps the one in the temporary folder, and deletes another one after the run only when it created
@@ -181,7 +183,7 @@ function inWorkspaceFolder(file: string, folder: vscode.WorkspaceFolder): boolea
  * link in the temporary folder: ts reports it and runs nothing, and js-debug gets no source maps from that folder.
  */
 function prepareRunFolder(project: Project, runs: string, folder: vscode.WorkspaceFolder | undefined): boolean {
-  if (folder !== undefined && inWorkspaceFolder(runs, folder)) return true;
+  if (project.packageRoot !== undefined && folder !== undefined && inWorkspaceFolder(runs, folder)) return true;
   try {
     createCacheFolder(project);
     return true;

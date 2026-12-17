@@ -154,9 +154,18 @@ export class TsConfigurationProvider implements vscode.DebugConfigurationProvide
   }
 }
 
-/** True when a path lies in the folder, or is the folder; both are real paths. */
-function inFolder(file: string, folder: string): boolean {
-  const relative = path.relative(folder, file);
+/**
+ * True when a real path lies in the workspace folder, or is the folder. A workspace folder whose real path cannot be
+ * read (it was removed, or it is not on this file system) counts as another folder.
+ */
+function inWorkspaceFolder(file: string, folder: vscode.WorkspaceFolder): boolean {
+  let real: string;
+  try {
+    real = realPath(folder.uri.fsPath);
+  } catch {
+    return false;
+  }
+  const relative = path.relative(real, file);
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
@@ -171,8 +180,8 @@ function inFolder(file: string, folder: string): boolean {
  * reports it.
  */
 function prepareRunFolder(project: Project, runs: string, folder: vscode.WorkspaceFolder | undefined): void {
+  if (folder !== undefined && inWorkspaceFolder(runs, folder)) return;
   try {
-    if (folder !== undefined && inFolder(runs, realPath(folder.uri.fsPath))) return;
     createCacheFolder(project);
   } catch {
     // ts reports the error when it starts.

@@ -352,8 +352,10 @@ describe('the ts of a debug session', () => {
 
   it('is the global ts only from the version with --debug-output on, else the ts of the extension', async () => {
     const { tsCommand, atLeast, DEBUG_OUTPUT_VERSION } = await import('../../src/environment.ts');
-    expect([atLeast('0.3.6', '0.3.6'), atLeast('0.10.0', '0.3.6'), atLeast('1.0.0', '0.3.6'), atLeast('0.3.5', '0.3.6')]).toEqual([true, true, true, false]);
-    expect([atLeast('0.3.6-beta.1', '0.3.6'), atLeast('', '0.3.6')]).toEqual([false, false]);
+    expect([atLeast('0.3.7', '0.3.7'), atLeast('0.10.0', '0.3.7'), atLeast('1.0.0', '0.3.7'), atLeast('0.3.6', '0.3.7')]).toEqual([true, true, true, false]);
+    expect([atLeast('0.3.7-beta.1', '0.3.7'), atLeast('', '0.3.7')]).toEqual([false, false]);
+    // 0.3.6 is released without --debug-output.
+    expect(DEBUG_OUTPUT_VERSION).toBe('0.3.7');
     const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-version-')));
     folders.push(root);
     const packageFolder = path.join(root, 'global');
@@ -363,7 +365,7 @@ describe('the ts of a debug session', () => {
     const own = { command: path.join(root, 'storage', 'bin', process.platform === 'win32' ? 'ts.cmd' : 'ts'), packageFolder: path.join(root, 'extension', 'cli') };
     // Without a version, with an older one and with the first one that has --debug-output.
     expect(tsCommand(context, global)).toEqual(own);
-    fs.writeFileSync(path.join(packageFolder, 'package.json'), JSON.stringify({ version: '0.3.5' }));
+    fs.writeFileSync(path.join(packageFolder, 'package.json'), JSON.stringify({ version: '0.3.6' }));
     expect(tsCommand(context, global)).toEqual(own);
     fs.writeFileSync(path.join(packageFolder, 'package.json'), JSON.stringify({ version: DEBUG_OUTPUT_VERSION }));
     expect(tsCommand(context, global)).toEqual(global);

@@ -135,7 +135,7 @@ export function writeTsScript(context: vscode.ExtensionContext, platform = proce
 }
 
 /** The first version of ts with the option --debug-output, which the debug type ts needs (debugCompile.ts). */
-export const DEBUG_OUTPUT_VERSION = '0.3.6';
+export const DEBUG_OUTPUT_VERSION = '0.3.7';
 
 /** True when a version major.minor.patch is the minimum or newer; false for a version of another form. */
 export function atLeast(version: string, minimum: string): boolean {

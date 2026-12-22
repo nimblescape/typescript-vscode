@@ -20,8 +20,9 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetModules();
-  // A test that mocks node:fs mocks it only for itself.
+  // A test that mocks node:fs or the compile before a session mocks it only for itself.
   vi.doUnmock('node:fs');
+  vi.doUnmock('../../src/debugCompile.ts');
   vi.doMock('vscode', () => ({}));
 });
 
@@ -30,7 +31,7 @@ const ts = { command: '/usr/local/bin/ts', packageFolder: '/usr/local/lib/node_m
 
 describe('the configuration of js-debug', () => {
   it('runs the program with ts in the integrated terminal, with the source maps of the output of ts', async () => {
-    const { MARKER, nodeConfiguration } = await import('../../src/debugType.ts');
+    const { MARKER, TS_SCRIPT, nodeConfiguration } = await import('../../src/debugType.ts');
     const config = nodeConfiguration({ type: 'ts', request: 'launch', name: 'Run', program: '${file}' }, workspace as never, ts, { A: '1' }, 'linux');
     expect(config).toMatchObject({
       type: 'node',
@@ -41,9 +42,12 @@ describe('the configuration of js-debug', () => {
       cwd: '${fileDirname}',
       console: 'integratedTerminal',
       pauseForSourceMap: false,
-      outFiles: ['${workspaceFolder}/**/*.(m|c|)js', '!**/node_modules/**'],
+      // RunFolderProvider adds the folder of the session, which holds every compiled file of the program.
+      outFiles: [],
       killBehavior: 'polite',
       [MARKER]: true,
+      // The script of the ts of the session, which compiles before the session.
+      [TS_SCRIPT]: path.join(ts.packageFolder, 'dist', 'ts.js'),
     });
     expect(config.resolveSourceMapLocations).toEqual(expect.arrayContaining(['${workspaceFolder}/**', '**/node_modules/.cache/ts/**']));
     expect(config.skipFiles).toEqual(['<node_internals>/**', '**/node_modules/**', '!**/node_modules/.cache/ts/**', `${ts.packageFolder}/**`]);
@@ -87,30 +91,88 @@ describe('the configuration of js-debug', () => {
     expect('stopOnEntry' in config).toBe(false);
   });
 
-  it('adds the real folder of the runs to outFiles and resolveSourceMapLocations, after the variables of VS Code', async () => {
-    const { MARKER, RunFolderProvider } = await import('../../src/debugType.ts');
+  /** RunFolderProvider with a compile before the session that answers `result` and records its calls. */
+  async function providerWith(result: 'compiled' | 'errors' | 'needsTerminal') {
+    const calls: { script: string; program: string; folder: string; cwd: string; drop: readonly string[] }[] = [];
+    vi.doMock('../../src/debugCompile.ts', () => ({
+      CompileDiagnostics: class {},
+      compileForSession: (options: (typeof calls)[number]) => {
+        calls.push(options);
+        // The compile writes into the folder of the session, as ts --debug-output does.
+        fs.writeFileSync(path.join(options.folder, 'tsconfig.json'), '{}');
+        return Promise.resolve(result);
+      },
+    }));
+    const module = await import('../../src/debugType.ts');
+    return { ...module, provider: new module.RunFolderProvider({} as never), calls };
+  }
+
+  /** A course with a package.json whose node_modules is a symbolic link to the folder store/. */
+  function linkedCourse(): string {
     const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-runs-')));
     folders.push(root);
     fs.mkdirSync(path.join(root, 'store'));
     fs.mkdirSync(path.join(root, 'course'));
     fs.writeFileSync(path.join(root, 'course', 'package.json'), '{}');
     fs.symlinkSync(path.join(root, 'store'), path.join(root, 'course', 'node_modules'));
-    const provider = new RunFolderProvider();
+    return root;
+  }
+
+  it('compiles before the session into a new folder of the session, as a real path, and names only it in outFiles', async () => {
+    const { MARKER, TS_SCRIPT, SESSION_FOLDER, RESTART, provider, calls } = await providerWith('compiled');
+    const root = linkedCourse();
     const config = {
       ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts', 'x'], cwd: path.join(root, 'course') },
-      ...{ outFiles: ['/w/**/*.js'], resolveSourceMapLocations: ['/w/**'] },
+      ...{ outFiles: ['/w/**/*.js'], resolveSourceMapLocations: ['/w/**'], env: { A: '1', NIMBLESCAPE_TS_DEBUG: '1' } },
+      ...{ [MARKER]: true, [TS_SCRIPT]: '/ts/dist/ts.js', __workspaceFolder: root },
     };
+    const resolved = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config);
     const runs = path.join(root, 'store', '.cache', 'ts');
-    expect(provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, { ...config, [MARKER]: true })).toMatchObject({
-      outFiles: ['/w/**/*.js', path.join(runs, '**', '*.(m|c|)js')],
-      resolveSourceMapLocations: ['/w/**', path.join(runs, '**')],
+    expect(calls).toHaveLength(1);
+    const { folder } = calls[0];
+    expect(path.dirname(folder)).toBe(runs);
+    expect(fs.statSync(folder).isDirectory()).toBe(true);
+    expect(calls[0]).toMatchObject({ script: '/ts/dist/ts.js', program: path.join(root, 'course', 'main.ts'), cwd: path.join(root, 'course') });
+    // The compile runs without the variables of the session, so ts does not take it for a run in the session.
+    expect(calls[0].drop).toEqual(['NIMBLESCAPE_TS_DEBUG', 'NIMBLESCAPE_TS_FOLDER']);
+    expect(resolved).toMatchObject({
+      outFiles: ['/w/**/*.js', path.join(folder, '**', '*.(m|c|)js')],
+      resolveSourceMapLocations: ['/w/**', path.join(folder, '**')],
+      env: { A: '1', NIMBLESCAPE_TS_DEBUG: '1', NIMBLESCAPE_TS_FOLDER: folder },
+      // The extension created node_modules/.cache/ts in the store for the session, and deletes it at its end.
+      [SESSION_FOLDER]: { folder, created: path.join(root, 'store', '.cache') },
     });
+    // A restart starts the configuration as it came, without the attributes of js-debug.
+    const { __workspaceFolder: _js, ...own } = config;
+    expect((resolved as Record<string, unknown>)[RESTART]).toEqual(own);
     // A configuration of js-debug that is not one of the debug type ts stays as it is.
-    expect(provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config)).toBe(config);
+    const other = { type: 'pwa-node', request: 'launch', name: 'Other', args: ['main.js'] };
+    expect(await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, other)).toBe(other);
+    expect(calls).toHaveLength(1);
   });
 
-  it('creates the folder of the runs before the session only outside the workspace folder, and leaves an error to ts', async () => {
-    const { MARKER, RunFolderProvider } = await import('../../src/debugType.ts');
+  it('starts no session after errors of tsc, and deletes the folder of the session', async () => {
+    const { MARKER, TS_SCRIPT, provider, calls } = await providerWith('errors');
+    const root = linkedCourse();
+    const config = { type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd: path.join(root, 'course'), outFiles: [], [MARKER]: true, [TS_SCRIPT]: '/ts.js' };
+    expect(await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config)).toBeUndefined();
+    expect(fs.existsSync(calls[0].folder)).toBe(false);
+    expect(fs.readdirSync(path.join(root, 'store'))).toEqual([]);
+  });
+
+  it('starts the session as before when ts would have to ask: ts compiles in it, and outFiles names the folder of all runs', async () => {
+    const { MARKER, TS_SCRIPT, SESSION_FOLDER, provider, calls } = await providerWith('needsTerminal');
+    const root = linkedCourse();
+    const config = { type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd: path.join(root, 'course'), outFiles: [], resolveSourceMapLocations: [], [MARKER]: true, [TS_SCRIPT]: '/ts.js' };
+    const resolved = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config);
+    const runs = path.join(root, 'store', '.cache', 'ts');
+    expect(resolved).toMatchObject({ outFiles: [path.join(runs, '**', '*.(m|c|)js')], resolveSourceMapLocations: [path.join(runs, '**')] });
+    expect(resolved && SESSION_FOLDER in resolved).toBe(false);
+    expect(fs.existsSync(calls[0].folder)).toBe(false);
+  });
+
+  it('creates the folder of the runs before a session without the compile only outside the workspace folder, and leaves an error to ts', async () => {
+    const { MARKER, TS_SCRIPT, provider } = await providerWith('needsTerminal');
     const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-runs-')));
     folders.push(root);
     for (const name of ['course/loose', 'course/project', 'other', 'temp']) fs.mkdirSync(path.join(root, name), { recursive: true });
@@ -120,50 +182,85 @@ describe('the configuration of js-debug', () => {
     for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, path.join(root, 'temp'));
     try {
       const course = { uri: { fsPath: path.join(root, 'course') }, name: 'course', index: 0 };
-      const provider = new RunFolderProvider();
-      const resolve = (cwd: string) =>
-        provider.resolveDebugConfigurationWithSubstitutedVariables(course as never, {
+      const resolve = (cwd: string, folder: unknown = course) =>
+        provider.resolveDebugConfigurationWithSubstitutedVariables(folder as never, {
           ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd },
-          ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
+          ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true, [TS_SCRIPT]: '/ts.js' },
         });
       const user = typeof process.getuid === 'function' ? process.getuid() : os.userInfo().username;
       const shared = path.join(root, 'temp', `nimblescape-ts-${user}`);
       // A program without package.json: the folder of the runs in the temporary folder, for this user only.
-      expect(resolve(path.join(root, 'course', 'loose')).outFiles).toEqual([path.join(shared, '**', '*.(m|c|)js')]);
+      expect((await resolve(path.join(root, 'course', 'loose')))?.outFiles).toEqual([path.join(shared, '**', '*.(m|c|)js')]);
       expect(fs.statSync(shared).isDirectory()).toBe(true);
       if (process.platform !== 'win32') expect(fs.statSync(shared).mode & 0o777).toBe(0o700);
-      // A project in the workspace folder gets no node_modules/ before ts needs it.
-      resolve(path.join(root, 'course', 'project'));
+      // A project in the workspace folder keeps no node_modules/ that ts did not need.
+      await resolve(path.join(root, 'course', 'project'));
       expect(fs.existsSync(path.join(root, 'course', 'project', 'node_modules'))).toBe(false);
       // A project outside the workspace folder gets its folder of the runs.
-      resolve(path.join(root, 'other'));
+      await resolve(path.join(root, 'other'));
       expect(fs.statSync(path.join(root, 'other', 'node_modules', '.cache', 'ts')).isDirectory()).toBe(true);
       // The folder in the temporary folder also when the workspace folder holds the temporary folder (a home folder).
       fs.rmSync(shared, { recursive: true });
-      const home = { uri: { fsPath: root }, name: 'home', index: 0 };
-      provider.resolveDebugConfigurationWithSubstitutedVariables(home as never, {
-        ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd: path.join(root, 'course', 'loose') },
-        ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
-      });
+      await resolve(path.join(root, 'course', 'loose'), { uri: { fsPath: root }, name: 'home', index: 0 });
       expect(fs.statSync(shared).isDirectory()).toBe(true);
       // A workspace folder that does not exist anymore counts as another folder.
       fs.rmSync(shared, { recursive: true });
-      const gone = { uri: { fsPath: path.join(root, 'gone') }, name: 'gone', index: 0 };
-      provider.resolveDebugConfigurationWithSubstitutedVariables(gone as never, {
-        ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts'], cwd: path.join(root, 'course', 'loose') },
-        ...{ outFiles: [], resolveSourceMapLocations: [], [MARKER]: true },
-      });
+      await resolve(path.join(root, 'course', 'loose'), { uri: { fsPath: path.join(root, 'gone') }, name: 'gone', index: 0 });
       expect(fs.statSync(shared).isDirectory()).toBe(true);
-      // A symbolic link in the place of the folder in the temporary folder: the session starts, ts reports it, and
-      // js-debug takes no source maps from the folder that the link names.
+      // A symbolic link in the place of the folder in the temporary folder: the session starts without the compile, ts
+      // reports it, and js-debug takes no source maps from the folder that the link names.
       if (process.platform !== 'win32') {
         fs.rmSync(shared, { recursive: true });
         fs.symlinkSync(path.join(root, 'other'), shared);
-        expect(resolve(path.join(root, 'course', 'loose'))).toMatchObject({ outFiles: [], resolveSourceMapLocations: [] });
+        expect(await resolve(path.join(root, 'course', 'loose'))).toMatchObject({ outFiles: [], resolveSourceMapLocations: [] });
       }
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  describe('the end of a session', () => {
+    async function ending() {
+      const started: unknown[][] = [];
+      vi.doMock('vscode', () => ({ debug: { startDebugging: (...args: unknown[]) => void started.push(args) } }));
+      const module = await import('../../src/debugType.ts');
+      const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-end-')));
+      folders.push(root);
+      const folder = path.join(root, 'node_modules', '.cache', 'ts', '1-abcdef01-12345678');
+      fs.mkdirSync(path.join(folder, 'out'), { recursive: true });
+      const again = { type: 'pwa-node', request: 'launch', name: 'Run', [module.MARKER]: true };
+      const session = (parentSession?: unknown) =>
+        ({
+          parentSession,
+          workspaceFolder: workspace,
+          configuration: { [module.SESSION_FOLDER]: { folder, created: path.join(root, 'node_modules') }, [module.RESTART]: again },
+        }) as never;
+      return { ...module, root, folder, again, session, started };
+    }
+
+    it('deletes the folder of the session and the folders created for it, and starts nothing', async () => {
+      const { endSession, root, folder, session, started } = await ending();
+      // The end of a child session (the program) changes nothing.
+      endSession(session({}));
+      expect(fs.existsSync(folder)).toBe(true);
+      endSession(session());
+      expect(fs.readdirSync(root)).toEqual([]);
+      expect(started).toEqual([]);
+    });
+
+    it('starts the configuration again as a new session after a restart, which ts marked in the folder', async () => {
+      const { endSession, folder, again, session, started } = await ending();
+      fs.writeFileSync(path.join(folder, 'restart'), '');
+      endSession(session());
+      expect(fs.existsSync(folder)).toBe(false);
+      expect(started).toEqual([[workspace, again]]);
+    });
+
+    it('ignores a session of another debug type', async () => {
+      const { endSession, started } = await ending();
+      endSession({ parentSession: undefined, configuration: { type: 'pwa-node' } } as never);
+      expect(started).toEqual([]);
+    });
   });
 
   it('keeps every attribute that the configuration sets itself, and names no workspace folder without one', async () => {
@@ -186,6 +283,33 @@ describe('the configuration of js-debug', () => {
     expect(programFolder('${workspaceFolder}/10-chapters/main.ts', workspace as never)).toBe('${workspaceFolder}/10-chapters');
     expect(programFolder('/x/y/main.ts', undefined)).toBe('/x/y');
     expect(programFolder('a/main.ts', workspace as never)).toBe(path.join('/workspaces/course', 'a'));
+  });
+});
+
+describe('the compile before a debug session', () => {
+  it('reads the errors of tsc without --pretty, with the lines that belong to them and the errors without a file', async () => {
+    const { parseTscOutput } = await import('../../src/debugCompile.ts');
+    const output = [
+      "main.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      'lib/dog.ts(10,3): error TS2345: Argument of type \'{ a: string; }\' is not assignable to parameter of type \'Pet\'.',
+      "  Object literal may only specify known properties, and 'a' does not exist in type 'Pet'.",
+      '',
+      "error TS5023: Unknown compiler option 'x'.",
+      'Found 3 errors in 2 files.',
+    ].join('\n');
+    expect(parseTscOutput(output, '/course')).toEqual([
+      { file: path.resolve('/course', 'main.ts'), line: 2, column: 7, category: 'error', code: 2322, message: "Type 'string' is not assignable to type 'number'." },
+      {
+        file: path.resolve('/course', 'lib/dog.ts'),
+        ...{ line: 10, column: 3, category: 'error', code: 2345 },
+        message:
+          "Argument of type '{ a: string; }' is not assignable to parameter of type 'Pet'.\n" +
+          "Object literal may only specify known properties, and 'a' does not exist in type 'Pet'.",
+      },
+      { line: 1, column: 1, category: 'error', code: 5023, message: "Unknown compiler option 'x'." },
+    ]);
+    // A path with parentheses and a Windows path with a drive letter.
+    expect(parseTscOutput('a (1)/b.ts(3,4): error TS1005: \';\' expected.', '/c')[0]).toMatchObject({ file: path.resolve('/c', 'a (1)/b.ts'), line: 3 });
   });
 });
 
@@ -223,6 +347,26 @@ describe('the ts of a debug session', () => {
     const PATH = [path.join(root, 'none'), path.join(root, 'other'), npm].join(';');
     expect(globalTs({ PATH }, 'win32')).toEqual({ command: path.join(npm, 'ts.cmd'), packageFolder });
     expect(globalTs({ PATH: path.join(root, 'other') }, 'win32')).toBeUndefined();
+  });
+
+  it('is the global ts only from the version with --debug-output on, else the ts of the extension', async () => {
+    const { tsCommand, atLeast, DEBUG_OUTPUT_VERSION } = await import('../../src/environment.ts');
+    expect([atLeast('0.3.6', '0.3.6'), atLeast('0.10.0', '0.3.6'), atLeast('1.0.0', '0.3.6'), atLeast('0.3.5', '0.3.6')]).toEqual([true, true, true, false]);
+    expect([atLeast('0.3.6-beta.1', '0.3.6'), atLeast('', '0.3.6')]).toEqual([false, false]);
+    const root = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ts-version-')));
+    folders.push(root);
+    const packageFolder = path.join(root, 'global');
+    fs.mkdirSync(packageFolder);
+    const context = { extensionPath: path.join(root, 'extension'), globalStorageUri: { fsPath: path.join(root, 'storage') } } as never;
+    const global = { command: path.join(root, 'bin', 'ts'), packageFolder };
+    const own = { command: path.join(root, 'storage', 'bin', process.platform === 'win32' ? 'ts.cmd' : 'ts'), packageFolder: path.join(root, 'extension', 'cli') };
+    // Without a version, with an older one and with the first one that has --debug-output.
+    expect(tsCommand(context, global)).toEqual(own);
+    fs.writeFileSync(path.join(packageFolder, 'package.json'), JSON.stringify({ version: '0.3.5' }));
+    expect(tsCommand(context, global)).toEqual(own);
+    fs.writeFileSync(path.join(packageFolder, 'package.json'), JSON.stringify({ version: DEBUG_OUTPUT_VERSION }));
+    expect(tsCommand(context, global)).toEqual(global);
+    expect(tsCommand(context, undefined)).toEqual(own);
   });
 
   it('is on Windows the batch file of the extension next to its shell script', async () => {

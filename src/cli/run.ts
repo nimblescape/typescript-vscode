@@ -39,6 +39,26 @@ export const DEBUG_VARIABLE = 'NIMBLESCAPE_TS_DEBUG';
 /** The value of DEBUG_VARIABLE for a session that pauses at the first statement of the program (stopOnEntry). */
 export const STOP_ON_ENTRY = 'stop-on-entry';
 
+/**
+ * The environment variable with the folder of a debug session of the debug type ts: the extension compiled the
+ * program into it before the session started (`--debug-output`), so ts runs that output without compiling. The
+ * extension deletes the folder when the session ends.
+ */
+export const FOLDER_VARIABLE = 'NIMBLESCAPE_TS_FOLDER';
+
+/** The exit code of `--debug-output` when ts would have to ask a question, which it can only ask in a terminal. */
+export const NEEDS_TERMINAL = 3;
+
+/** The file in the folder of a debug session that tells a restart from the first start. */
+const STARTED = 'started';
+
+/**
+ * The file that ts writes into the folder of a debug session when js-debug starts it a second time: a restart of the
+ * session (the Restart button of VS Code), which starts the same configuration again, without the extension. ts then
+ * runs nothing and ends, and the extension starts a new session, which compiles again into a new folder.
+ */
+export const RESTART_FILE = 'restart';
+
 /** The signals of Ctrl+C, of kill and of a closed terminal, which reach the program and which ts waits out. */
 const PROGRAM_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
@@ -211,8 +231,14 @@ export function removeRunFolder(run: { folder: string; created: string | undefin
  * so a ts that the program starts runs as in a terminal.
  */
 function programEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { [DEBUG_VARIABLE]: _debug, ...rest } = environment;
+  const { [DEBUG_VARIABLE]: _debug, [FOLDER_VARIABLE]: _folder, ...rest } = environment;
   return rest;
+}
+
+/** The folder of the debug session that the extension prepared, or undefined outside such a session. */
+function sessionFolder(environment: NodeJS.ProcessEnv): string | undefined {
+  const folder = environment[DEBUG_VARIABLE] ? environment[FOLDER_VARIABLE] : undefined;
+  return folder === undefined || folder === '' ? undefined : folder;
 }
 
 /** The files of this package that Node.js loads before the program. */
@@ -226,11 +252,25 @@ function preloads(environment: NodeJS.ProcessEnv): string[] {
 
 /** Checks, compiles and runs a file; resolves with the exit code for ts. */
 export async function run(project: Project, typescript: TypeScriptInstall, args: readonly string[]): Promise<number> {
-  const runFolder = createRunFolder(project);
-  const cleanup = () => removeRunFolder(runFolder);
+  const session = sessionFolder(process.env);
+  const runFolder = session === undefined ? createRunFolder(project) : { folder: session, created: undefined };
+  // The extension deletes the folder of a debug session when the session ends.
+  const cleanup = session === undefined ? () => removeRunFolder(runFolder) : () => {};
   try {
     const job: Job = { project, typescript, folder: runFolder.folder, checkOnly: false };
-    const code = compile(job);
+    // The first start of a debug session runs the output of the extension; a restart leaves the new compile to a new
+    // session of the extension.
+    let compiled = false;
+    if (session !== undefined) {
+      const started = path.join(session, STARTED);
+      if (fs.existsSync(started)) {
+        fs.writeFileSync(path.join(session, RESTART_FILE), '');
+        return 0;
+      }
+      fs.writeFileSync(started, '');
+      compiled = fs.existsSync(outputFile(job));
+    }
+    const code = compiled ? 0 : compile(job);
     if (code !== 0) {
       cleanup();
       return code;

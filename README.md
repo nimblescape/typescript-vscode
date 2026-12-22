@@ -31,7 +31,8 @@ for terminals outside VS Code:
 - **Programs.** `ts` and F5 run your program with Node.js and the rights of
   your user, as `node` does. `ts` writes the compiled files into
   `node_modules/.cache/ts/` of the project, or into the temporary folder of
-  the system, and deletes them after the run. When the packages of a
+  the system, and deletes them after the run; F5 compiles before the debug
+  session into such a folder and deletes it when the session ends. When the packages of a
   project are missing, `ts` asks before it runs `npm ci` or `npm install`;
   `ts install` runs it without a question, because you asked for it.
 - **Editor.** The plugin gives a TypeScript file without `tsconfig.json`
@@ -79,7 +80,10 @@ describes each step and where its protection ends.
 - **F5.** The debug type `ts` runs a file with `ts` in the JavaScript
   debugger of VS Code: breakpoints in the `.ts` files, a stop at the first
   statement (`stopOnEntry`), and `prompt()` in the integrated terminal.
-  Without a `launch.json`, F5 runs the file of the active editor.
+  Without a `launch.json`, F5 runs the file of the active editor. F5 checks
+  and compiles the program before the debug session starts. The errors go
+  to the Problems panel, and the program does not start; the editor shows
+  the errors of the open files itself.
 - **The same errors in the editor and in the terminal.** A TypeScript file
   without `tsconfig.json` gets the settings of `ts` in the editor: the types
   of Node.js instead of the browser, the module system of Node.js, imports
@@ -151,6 +155,14 @@ A `launch.json` with the debug type `ts` runs a file with F5:
 Other attributes of the debug type `node`, for example `skipFiles`, reach
 the debugger too. The editor of `launch.json` marks them as not allowed,
 because the debug type `ts` does not list them.
+
+F5 checks and compiles the program before the debug session starts, into a
+new folder for this session, and the debugger knows every compiled file
+when the program starts. The restart button of the debug toolbar compiles
+again and starts a new session, so a change of a file counts. When `ts`
+would ask a question first, for example whether to install the missing
+packages of a project, the session starts without this step, and `ts` asks
+in its terminal.
 
 ## Assignment folders
 

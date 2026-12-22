@@ -57,6 +57,13 @@ describe('the command line', () => {
     expect(parseArguments(['-v', 'check'])).toMatchObject({ version: true, check: false, file: 'check' });
   });
 
+  it('reads the option of the debug type --debug-output=<folder> only with a file, and does not show it in the help', () => {
+    expect(parseArguments(['--debug-output=/runs/1', '--', 'main.ts'])).toMatchObject({ debugOutput: '/runs/1', file: 'main.ts', args: [] });
+    expect(parseArguments(['--debug-output=/runs/1'])).toBe('--debug-output needs a file.');
+    expect(parseArguments(['check', '--debug-output=/runs/1', 'main.ts'])).toBe('Unknown option --debug-output=/runs/1. See ts --help.');
+    expect(helpText('0.0.0')).not.toContain('debug-output');
+  });
+
   it('reads init, and refuses --browser, because code for the browser belongs in a Vite project', () => {
     expect(parseArguments(['init'])).toMatchObject({ init: true });
     expect(parseArguments(['init', '--browser'])).toBe('Unknown option --browser. See ts --help.');

@@ -29,7 +29,7 @@ import { init } from './init.ts';
 import { dryRunInstall, installTypeScript, offerInstall, offerUpgrade } from './install.ts';
 import { helpText, type Shell } from './options.ts';
 import { ensurePackages, installProject } from './packages.ts';
-import { createRunFolder, DEBUG_VARIABLE, removeRunFolder, run, TsError } from './run.ts';
+import { createRunFolder, DEBUG_VARIABLE, NEEDS_TERMINAL, removeRunFolder, run, TsError } from './run.ts';
 import { describe, findTypeScript, MINIMUM_MAJOR, type TypeScriptInstall } from './typescript.ts';
 
 /** The version of ts; esbuild sets it from package.json. */
@@ -125,9 +125,13 @@ async function main(argv: readonly string[]): Promise<number> {
     return 1;
   }
   const project = projectOfFile(file);
-  if (!ensurePackages(path.dirname(project.file))) return 1;
+  // Before a debug session, ts asks nothing: the extension starts the session the old way, and ts asks in its terminal.
+  if (!ensurePackages(path.dirname(project.file))) return command.debugOutput === undefined ? 1 : NEEDS_TERMINAL;
   const typescript = await typeScriptFor(path.dirname(project.file));
-  if (!typescript) return 1;
+  if (!typescript) return command.debugOutput === undefined ? 1 : NEEDS_TERMINAL;
+  if (command.debugOutput !== undefined) {
+    return compile({ project, typescript, folder: command.debugOutput, checkOnly: false, pretty: false });
+  }
   if (command.check) {
     const runFolder = createRunFolder(project);
     try {

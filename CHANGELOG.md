@@ -5,17 +5,36 @@ takes the section of a version as the notes of its GitHub release.
 
 ## 0.3.6
 
-**Breakpoints of a program without `package.json` work again in VS Code
-1.151.** VS Code 1.151 comes with a
-new version of its JavaScript debugger, which takes source maps only from
-folders that exist when the debug session starts. For a program without
-`package.json`, `ts` writes the compiled files into a folder in the
-temporary folder of the system, and it created this folder only when the
-program started. So in VS Code 1.151 a program of the debug type `ts`, also
-one that Mindbug runs, stopped at no breakpoint in a `.ts` file. The same
-happened for a project outside the open folder. Now the debug type `ts`
-creates this folder before the session starts, and the folder stays for
-the next sessions.
+**F5 compiles before the debug session, so every breakpoint binds in VS
+Code 1.151.** VS Code 1.151 comes with a new version of its JavaScript
+debugger. It reads the folders of the compiled files when a debug session
+starts, and then learns of a new compiled file only from the file events of
+VS Code. On Linux, VS Code sends no file event in a new folder such as
+`node_modules/.cache/ts/`. `ts` compiled the program only after the session
+started, so a program of the debug type `ts`, also one that Mindbug runs,
+often did not stop at a breakpoint on the top level of a `.ts` file, and a
+program without `package.json` or outside the open folder stopped at no
+breakpoint. Now F5 checks and compiles the program before the session
+starts, into a new folder for this session, and the debugger knows every
+compiled file when the program starts. The extension deletes the folder
+when the session ends. When `ts` would ask a question first, for example
+whether to install the missing packages of a project, the session starts as
+before, and `ts` asks in its terminal.
+
+**The errors of F5 go to the Problems panel.** When `tsc` finds an error,
+the program does not start, and VS Code shows the Problems panel with the
+error. Before, `ts` printed it in the terminal of the session and ended. The
+editor shows the errors of the open files already, so the panel gets one
+entry for each error, also for an imported file that is not open.
+
+**Restart compiles again.** The restart button of the debug toolbar starts a
+new session, which compiles the files as they are now, also a new imported
+file with its breakpoints.
+
+**A global `ts` older than 0.3.6 is not used for F5.** It cannot compile
+before the session, so the debug type `ts` runs the `ts` of the extension
+until the global `ts` is updated with `npm install --global
+@nimblescape/typescript`.
 
 **`ts install --global` runs no npm when nothing changes.** Without a
 terminal, for example in a script that updates a computer, `ts install

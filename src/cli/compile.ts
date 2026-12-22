@@ -190,6 +190,8 @@ export interface Job {
   readonly folder: string;
   /** Only check: no output. */
   readonly checkOnly: boolean;
+  /** False for the compile before a debug session: the extension reads the errors of tsc from its plain output. */
+  readonly pretty?: false;
 }
 
 /** The loaded TypeScript 6 module of an install, or undefined for TypeScript 7 and later. */
@@ -294,7 +296,8 @@ export function compile(job: Job): number {
   }
   // Without a package.json, also with the tsconfig.json of a project of ts: every file is an ES module, as in Deno.
   const virtual = job.project.packageRoot === undefined && (settings === undefined || settings.ts);
-  return runTsc(job.typescript, typescript, ['--project', config], virtual ? job.project.file : undefined);
+  const pretty = job.pretty === false ? ['--pretty', 'false'] : [];
+  return runTsc(job.typescript, typescript, ['--project', config, ...pretty], virtual ? job.project.file : undefined);
 }
 
 /**

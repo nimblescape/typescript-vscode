@@ -318,6 +318,68 @@ describe('ts in a project', () => {
   });
 });
 
+describe('ts before and in a debug session of the debug type ts', () => {
+  /** The compiled file of a .ts file in the folder of a session (out/<path of the file>.js). */
+  const compiled = (session: string, file: string) => path.join(session, 'out', path.relative(path.parse(file).root, file).replace(/\.ts$/, '.js'));
+
+  it('compiles into the folder with --debug-output, runs nothing and asks nothing', () => {
+    const folder = tree({ 'dog.ts': DOG, 'main.ts': 'import { Dog } from "./dog.ts";\nconsole.log(new Dog("Rex").bark());\n' });
+    const session = path.join(folder, 'session');
+    const result = runTs(folder, [`--debug-output=${session}`, '--', 'main.ts']);
+    expect(result).toMatchObject({ code: 0, output: '' });
+    expect(fs.existsSync(compiled(session, path.join(folder, 'main.ts')))).toBe(true);
+    expect(fs.existsSync(compiled(session, path.join(folder, 'dog.ts')))).toBe(true);
+    expect(fs.existsSync(`${compiled(session, path.join(folder, 'main.ts'))}.map`)).toBe(true);
+  });
+
+  it('writes the errors of tsc without colors, one per line with the place, and no output', () => {
+    const folder = tree({ 'main.ts': 'const n: number = "x";\nconsole.log(n);\n' });
+    const session = path.join(folder, 'session');
+    const result = runTs(folder, [`--debug-output=${session}`, '--', 'main.ts'], '', { FORCE_COLOR: '1' });
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("main.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.");
+    expect(result.output).not.toContain('\u001b[');
+    expect(fs.existsSync(compiled(session, path.join(folder, 'main.ts')))).toBe(false);
+  });
+
+  it('ends with the exit code 3 when it would have to ask a question, which only a terminal can answer', () => {
+    const folder = tree({ 'package.json': JSON.stringify({ dependencies: { shout: '1.0.0' } }), 'main.ts': '' });
+    expect(runTs(folder, ['--debug-output=session', '--', 'main.ts']).code).toBe(3);
+  });
+
+  it('refuses --debug-output without a file and with a command word', () => {
+    const folder = tree({ 'main.ts': '' });
+    expect(runTs(folder, ['--debug-output=session'])).toMatchObject({ code: 2 });
+    expect(runTs(folder, ['check', '--debug-output=session', 'main.ts'])).toMatchObject({ code: 2 });
+  });
+
+  it('runs the output of the folder of the session without compiling, and runs nothing at a restart', () => {
+    const folder = tree({ 'main.ts': 'console.log("compiled before the session");\n' });
+    const session = path.join(folder, 'session');
+    expect(runTs(folder, [`--debug-output=${session}`, '--', 'main.ts']).code).toBe(0);
+    // A change after the compile does not count: ts runs what the extension compiled.
+    fs.writeFileSync(path.join(folder, 'main.ts'), 'console.log("changed");\n');
+    const environment = { NIMBLESCAPE_TS_DEBUG: '1', NIMBLESCAPE_TS_FOLDER: session };
+    expect(runTs(folder, ['main.ts'], '', environment)).toMatchObject({ code: 0, stdout: 'compiled before the session\n' });
+    // The folder stays for the extension, which deletes it when the session ends.
+    expect(fs.existsSync(compiled(session, path.join(folder, 'main.ts')))).toBe(true);
+    expect(fs.existsSync(path.join(session, 'restart'))).toBe(false);
+    // A second start in the same session is a restart: ts runs nothing, and the extension starts a new session.
+    expect(runTs(folder, ['main.ts'], '', environment)).toMatchObject({ code: 0, stdout: '' });
+    expect(fs.existsSync(path.join(session, 'restart'))).toBe(true);
+  });
+
+  it('hides the folder of the session from the program, and ignores it outside a debug session', () => {
+    const folder = tree({ 'main.ts': 'console.log(process.env.NIMBLESCAPE_TS_FOLDER ?? "none");\n' });
+    const session = path.join(folder, 'session');
+    expect(runTs(folder, [`--debug-output=${session}`, '--', 'main.ts']).code).toBe(0);
+    expect(runTs(folder, ['main.ts'], '', { NIMBLESCAPE_TS_DEBUG: '1', NIMBLESCAPE_TS_FOLDER: session }).stdout).toBe('none\n');
+    // Without the variable of the debug type, ts compiles into a folder of its own and deletes it after the run.
+    expect(runTs(folder, ['main.ts'], '', { NIMBLESCAPE_TS_FOLDER: path.join(folder, 'other') })).toMatchObject({ code: 0, stdout: 'none\n' });
+    expect(fs.existsSync(path.join(folder, 'other'))).toBe(false);
+  });
+});
+
 describe('ts with a tsconfig.json and without a package.json', () => {
   it('runs a JavaScript file also when the tsconfig.json does not allow JavaScript', () => {
     const folder = tree({

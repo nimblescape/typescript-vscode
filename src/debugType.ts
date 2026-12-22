@@ -7,23 +7,34 @@
 //   { "name": "Run", "type": "ts", "request": "launch", "program": "${file}" }
 //
 // The extension has no debug adapter of its own. TsConfigurationProvider turns a configuration of type ts into one of
-// type node, with the command ts as runtimeExecutable; js-debug resolves it further (to the type pwa-node) and starts
-// ts, which checks and compiles the program with tsc and runs the JavaScript with Node.js. js-debug attaches to every
-// Node.js process of the session: to ts itself, as the parent session, and to the program, as its child session.
+// type node, with the command ts as runtimeExecutable; js-debug resolves it further (to the type pwa-node). Before the
+// session starts, RunFolderProvider checks and compiles the program with ts into a new folder for this session
+// (debugCompile.ts, ts --debug-output). js-debug then starts ts, which runs the compiled JavaScript with Node.js without
+// compiling again (NIMBLESCAPE_TS_FOLDER). js-debug attaches to every Node.js process of the session: to ts itself, as
+// the parent session, and to the program, as its child session.
 //
-// - The output of tsc lies in node_modules/.cache/ts/ of the project or in the temporary folder of the system
-//   (cli/run.ts), always as a real path, where the defaults of js-debug find neither the compiled files nor their
-//   source maps. outFiles and resolveSourceMapLocations name these folders. js-debug reads the source maps of the
-//   compiled files when the program starts, after tsc wrote them, and sets each breakpoint of a .ts file in the
-//   compiled file before the program runs. pauseForSourceMap stays off: its pause comes for ES modules only, never
-//   for CommonJS, and js-debug reads outFiles only without it. Without an open folder, js-debug reads no outFiles at
-//   all; then the pause for the source maps binds the breakpoints, because a program there is an ES module unless a
-//   package.json says otherwise.
+// - Why before the session: js-debug reads the compiled files of outFiles and their source maps when a session starts,
+//   and sets each breakpoint of a .ts file in the compiled file before the program runs. Since VS Code 1.151, js-debug
+//   keeps this list for 15 minutes for every session with the same outFiles, and learns of a later file only from the
+//   file events of VS Code; on Linux, VS Code reports no event in a folder that was created together with its parent
+//   inside a folder that it watches already, such as a Git repository. outFiles names only the folder of the session,
+//   so each session gets its own list, read from disk at its start: no breakpoint depends on a file event.
+// - The errors of tsc go to the Problems panel, and no session starts (debugCompile.ts).
+// - The Restart button starts the same configuration again, without the extension. ts then runs nothing and ends
+//   (RESTART_FILE), and the extension starts a new session, which compiles again into a new folder (endSession).
+// - The extension deletes the folder of the session when the session ends. When ts would have to ask a question
+//   (missing packages or TypeScript), the session starts without the compile before it: ts compiles and asks in its
+//   terminal, and outFiles names the folder of all runs of the project.
+// - The output lies in node_modules/.cache/ts/ of the project or in the temporary folder of the system (cli/run.ts),
+//   always as a real path, where the defaults of js-debug find neither the compiled files nor their source maps.
+//   resolveSourceMapLocations names these folders. pauseForSourceMap stays off: its pause comes for ES modules only,
+//   never for CommonJS. Without an open folder, the pause for the source maps also binds the breakpoints, because a
+//   program there is an ES module unless a package.json says otherwise.
 // - skipFiles leaves out Node.js itself, the packages and the files of ts (polyfills, tsc), but not the compiled
 //   files of the program in node_modules/.cache/ts/. The folder of ts is also named by its real path.
 // - The program goes to js-debug as the first of the args, not as program: js-debug replaces a program for which
-//   outFiles has a compiled file by that file, and ts runs .ts files only. outFiles has compiled files of the program
-//   while another run of it is in progress, or after a run that ended without removing its folder.
+//   outFiles has a compiled file by that file, and ts runs .ts files only. outFiles has the compiled file of the
+//   program: the folder of the session holds it.
 // - stopOnEntry does not go to js-debug, whose entry breakpoint goes into the first function of the compiled file when
 //   the file declares one before its first statement. ts pauses at the first statement itself, as node --inspect-brk
 //   does (NIMBLESCAPE_TS_DEBUG=stop-on-entry, src/runtime/stopOnEntry.ts), also after a restart of the session.
@@ -34,11 +45,23 @@
 // package.json describes the attributes of the type (contributes.debuggers), so VS Code suggests and checks them in
 // launch.json. Without launch.json, F5 offers "Run TypeScript file" for the file of the active editor.
 
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { projectOfFile, type Project } from './cli/compile.ts';
-import { createCacheFolder, DEBUG_VARIABLE, realCacheFolder, realPath, STOP_ON_ENTRY } from './cli/run.ts';
+import {
+  createCacheFolder,
+  createRunFolder,
+  DEBUG_VARIABLE,
+  FOLDER_VARIABLE,
+  realCacheFolder,
+  realPath,
+  removeRunFolder,
+  RESTART_FILE,
+  STOP_ON_ENTRY,
+} from './cli/run.ts';
+import { CompileDiagnostics, compileForSession } from './debugCompile.ts';
 import { tsCommand, tsVariables } from './environment.ts';
 
 export const DEBUG_TYPE = 'ts';
@@ -48,6 +71,15 @@ const JS_DEBUG_TYPE = 'pwa-node';
 
 /** The attribute that marks a configuration of js-debug as one of the debug type ts. */
 export const MARKER = '__nimblescapeTs';
+
+/** The attribute with the folder of a debug session, which the extension deletes when the session ends. */
+export const SESSION_FOLDER = '__nimblescapeTsFolder';
+
+/** The attribute with the script of the ts of the session, which compiles before the session (debugCompile.ts). */
+export const TS_SCRIPT = '__nimblescapeTsScript';
+
+/** The attribute with the configuration that a restart of the session starts again as a new session. */
+export const RESTART = '__nimblescapeTsRestart';
 
 /** A launch configuration of type ts (package.json, contributes.debuggers). */
 interface TsConfiguration extends vscode.DebugConfiguration {
@@ -108,8 +140,8 @@ export function nodeConfiguration(
     console: 'integratedTerminal',
     cwd: programFolder(program, folder),
     pauseForSourceMap: folder === undefined,
-    // The default of js-debug; RunFolderProvider adds the folder of the runs.
-    outFiles: folder ? ['${workspaceFolder}/**/*.(m|c|)js', '!**/node_modules/**'] : [],
+    // Only the folder of the session (RunFolderProvider): the compiled files of the program are all there.
+    outFiles: [],
     resolveSourceMapLocations: [
       // ${workspaceFolder} needs an open folder: VS Code stops a launch whose variable it cannot replace.
       ...(folder ? ['${workspaceFolder}/**'] : []),
@@ -123,9 +155,9 @@ export function nodeConfiguration(
       // The extension can lie behind a symbolic link, and Node.js names the files of ts by their real paths.
       ...withRealPath(ts.packageFolder).map((folder) => `${folder}/**`),
     ],
-    // SIGTERM ends the program, and ts then deletes the folder of the run; SIGKILL would leave it. Windows has no
-    // SIGTERM: js-debug asks with taskkill without /F, which ends no process without a window, so ts and the program
-    // would go on. There, js-debug ends them at once, and the next start of ts deletes the folder of the run.
+    // SIGTERM ends the program, and ts ends after it. Windows has no SIGTERM: js-debug asks with taskkill without /F,
+    // which ends no process without a window, so ts and the program would go on. There, js-debug ends them at once.
+    // The extension deletes the folder of the session when the session ends (endSession).
     killBehavior: platform === 'win32' ? 'forceful' : 'polite',
     ...attributes,
     type: 'node',
@@ -134,6 +166,7 @@ export function nodeConfiguration(
     args: [program, ...(Array.isArray(args) ? args : [args])],
     env: { ...variables, [DEBUG_VARIABLE]: stopOnEntry === true ? STOP_ON_ENTRY : '1', ...env },
     [MARKER]: true,
+    [TS_SCRIPT]: path.join(ts.packageFolder, 'dist', 'ts.js'),
   };
 }
 
@@ -192,24 +225,71 @@ function prepareRunFolder(project: Project, runs: string, folder: vscode.Workspa
   }
 }
 
+/** The configuration of a session without the attributes that js-debug and this file add to it. */
+function restartConfiguration(config: vscode.DebugConfiguration): vscode.DebugConfiguration {
+  const own = new Set([MARKER, TS_SCRIPT]);
+  return Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__') || own.has(key))) as vscode.DebugConfiguration;
+}
+
 /**
- * Completes the configuration of js-debug with the folder of the runs of the program, after VS Code replaced the
- * variables of the configuration: as a real path, because a symbolic link named node_modules may point to a folder of
- * another name. js-debug looks for the compiled files there (outFiles; after the patterns of the configuration, so no
- * negation of them leaves out node_modules/.cache/ts/) and takes their source maps (resolveSourceMapLocations).
+ * Compiles the program before js-debug starts the session, after VS Code replaced the variables of the configuration
+ * (debugCompile.ts), into a new folder for the session, as a real path: a symbolic link named node_modules may point
+ * to a folder of another name. js-debug looks for the compiled files there (outFiles; after the patterns of the
+ * configuration, so no negation of them leaves out node_modules/.cache/ts/) and takes their source maps
+ * (resolveSourceMapLocations). After errors of tsc, no session starts (undefined). When ts would have to ask a
+ * question, the session starts as before: ts compiles in it, and outFiles names the folder of all runs.
  */
 export class RunFolderProvider implements vscode.DebugConfigurationProvider {
-  resolveDebugConfigurationWithSubstitutedVariables(
+  constructor(private readonly diagnostics: CompileDiagnostics) {}
+
+  async resolveDebugConfigurationWithSubstitutedVariables(
     folder: vscode.WorkspaceFolder | undefined,
     config: vscode.DebugConfiguration,
-  ): vscode.DebugConfiguration {
+  ): Promise<vscode.DebugConfiguration | undefined> {
     const program: unknown = Array.isArray(config.args) ? config.args[0] : undefined;
     if (config[MARKER] !== true || typeof program !== 'string') return config;
     const base = typeof config.cwd === 'string' ? config.cwd : (folder?.uri.fsPath ?? process.cwd());
-    const project = projectOfFile(path.resolve(base, program));
+    const file = path.resolve(base, program);
+    const project = projectOfFile(file);
+    const add = (list: unknown, pattern: string): unknown => (Array.isArray(list) ? [...list, pattern] : list);
+    const script: unknown = config[TS_SCRIPT];
+    let run: SessionRun | undefined;
+    try {
+      run = typeof script === 'string' ? createRunFolder(project) : undefined;
+    } catch {
+      // A folder of another user or a symbolic link in the temporary folder: ts reports it in the session.
+    }
+    if (run !== undefined) {
+      const env = config.env as Record<string, string | null> | undefined;
+      const result = await compileForSession({
+        script: script as string,
+        program: file,
+        folder: run.folder,
+        cwd: base,
+        env,
+        drop: [DEBUG_VARIABLE, FOLDER_VARIABLE],
+        diagnostics: this.diagnostics,
+      });
+      if (result === 'compiled') {
+        return {
+          ...config,
+          // Only the folder of this session: js-debug reads a new list of compiled files for each session at its start.
+          outFiles: add(config.outFiles, path.join(run.folder, '**', '*.(m|c|)js')),
+          resolveSourceMapLocations: add(config.resolveSourceMapLocations, path.join(run.folder, '**')),
+          env: { ...env, [FOLDER_VARIABLE]: run.folder },
+          [SESSION_FOLDER]: run,
+          [RESTART]: restartConfiguration(config),
+        };
+      }
+      try {
+        removeRunFolder(run);
+      } catch {
+        // A file that another program holds open on Windows: the next start of ts deletes the folder (removeStaleRuns).
+      }
+      if (result === 'errors') return undefined;
+    }
     const runs = realCacheFolder(project);
     if (!prepareRunFolder(project, runs, folder)) return config;
-    const add = (list: unknown, pattern: string): unknown => (Array.isArray(list) ? [...list, pattern] : list);
     return {
       ...config,
       outFiles: add(config.outFiles, path.join(runs, '**', '*.(m|c|)js')),
@@ -218,13 +298,51 @@ export class RunFolderProvider implements vscode.DebugConfigurationProvider {
   }
 }
 
+/** The folder of a debug session and the first folder that the extension created for it. */
+interface SessionRun {
+  folder: string;
+  created: string | undefined;
+}
+
+/** The folder of a session, from the attribute SESSION_FOLDER of its configuration. */
+function sessionRun(value: unknown): SessionRun | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { folder, created } = value as { folder: unknown; created: unknown };
+  return typeof folder === 'string' ? { folder, created: typeof created === 'string' ? created : undefined } : undefined;
+}
+
+/**
+ * Deletes the folder of a debug session when the session ends, and starts a new session after a restart: ts wrote
+ * RESTART_FILE into the folder when js-debug started it a second time. A restart after a change of launch.json resolves
+ * the configuration again, with a new folder, in the same session; the extension then deletes only one of the two
+ * folders, and the next start of ts deletes the other one once the window has ended (removeStaleRuns).
+ */
+export function endSession(session: vscode.DebugSession): void {
+  if (session.parentSession !== undefined) return;
+  const run = sessionRun(session.configuration[SESSION_FOLDER]);
+  if (run === undefined) return;
+  const restart = fs.existsSync(path.join(run.folder, RESTART_FILE));
+  try {
+    removeRunFolder(run);
+  } catch {
+    // A file that another program holds open on Windows: the next start of ts deletes the folder (removeStaleRuns).
+  }
+  const again: unknown = session.configuration[RESTART];
+  if (restart && typeof again === 'object' && again !== null) {
+    void vscode.debug.startDebugging(session.workspaceFolder, again as vscode.DebugConfiguration);
+  }
+}
+
 export function registerDebugType(context: vscode.ExtensionContext): void {
   // The list of "Run and Debug" shows the dynamic configuration under the type ts, also without launch.json; a new
   // launch.json gets initialConfigurations of package.json.
   const runFile: vscode.DebugConfigurationProvider = { provideDebugConfigurations: () => [runFileConfiguration()] };
+  const diagnostics = new CompileDiagnostics();
   context.subscriptions.push(
+    diagnostics,
+    vscode.debug.onDidTerminateDebugSession(endSession),
     vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, new TsConfigurationProvider(context)),
     vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, runFile, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
-    vscode.debug.registerDebugConfigurationProvider(JS_DEBUG_TYPE, new RunFolderProvider()),
+    vscode.debug.registerDebugConfigurationProvider(JS_DEBUG_TYPE, new RunFolderProvider(diagnostics)),
   );
 }

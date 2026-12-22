@@ -16,11 +16,19 @@ export interface Command {
   /** `ts install --global --dry-run`: print what the install would do, and install nothing. */
   dryRun: boolean;
   completion?: string;
+  /**
+   * `--debug-output=<folder>`, which the debug type ts gives before a debug session (debugType.ts): check and compile
+   * the file into the folder, without running it and without a question. Not in the help: only the extension uses it.
+   */
+  debugOutput?: string;
   version: boolean;
   help: boolean;
   file?: string;
   args: string[];
 }
+
+/** The option of the debug type ts, with the folder after the equals sign. */
+const DEBUG_OUTPUT = '--debug-output=';
 
 /** The command words and their short forms, each with the command that it means. */
 const VERBS = new Map(COMMANDS.flatMap((verb) => [verb.name, ...(verb.aliases ?? [])].map((word) => [word, verb.name])));
@@ -54,11 +62,13 @@ export function parseArguments(argv: readonly string[]): Command | string {
     if ((word === '--global' || word === '-g') && verb === 'install') command.global = true;
     else if (word === '--global' || word === '-g') return `${word} works only with ts install. See ts --help.`;
     else if (word === '--dry-run') command.dryRun = true;
+    else if (word.startsWith(DEBUG_OUTPUT) && verb === undefined) command.debugOutput = word.slice(DEBUG_OUTPUT.length);
     else if (!KNOWN.has(word)) return `Unknown option ${word}. See ts --help.`;
     else if (word === '--version' || word === '-v') command.version = true;
     else if (word === '--help' || word === '-h') command.help = true;
   }
   if (command.file !== undefined && verb !== undefined && verb !== 'check') return `ts ${verb} takes no file. See ts --help.`;
+  if (command.debugOutput !== undefined && command.file === undefined) return '--debug-output needs a file.';
   if (command.dryRun && !command.global) return '--dry-run works only with ts install --global. See ts --help.';
   return command;
 }

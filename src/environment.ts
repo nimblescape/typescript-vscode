@@ -134,9 +134,37 @@ export function writeTsScript(context: vscode.ExtensionContext, platform = proce
   return path.join(folder, 'ts.cmd');
 }
 
-/** The ts that a debug session runs: a global ts wins over the ts of the extension, as on the PATH of the terminals. */
-export function tsCommand(context: vscode.ExtensionContext): TsCommand {
-  return globalTs() ?? { command: writeTsScript(context), packageFolder: cliFolder(context) };
+/** The first version of ts with the option --debug-output, which the debug type ts needs (debugCompile.ts). */
+export const DEBUG_OUTPUT_VERSION = '0.3.6';
+
+/** True when a version major.minor.patch is the minimum or newer; false for a version of another form. */
+export function atLeast(version: string, minimum: string): boolean {
+  const parts = (text: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(text)?.slice(1).map(Number);
+  const have = parts(version);
+  const need = parts(minimum);
+  if (!have || !need) return false;
+  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i] > need[i];
+  return true;
+}
+
+/** The version in the package.json of a folder, if it has one. */
+function packageVersion(folder: string): string | undefined {
+  try {
+    const version: unknown = (JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8')) as { version?: unknown }).version;
+    return typeof version === 'string' ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The ts that a debug session runs: a global ts wins over the ts of the extension, as on the PATH of the terminals,
+ * unless it is older than DEBUG_OUTPUT_VERSION: such a ts cannot compile before the session, so the debug type runs the
+ * ts of the extension until the global ts is updated.
+ */
+export function tsCommand(context: vscode.ExtensionContext, global = globalTs()): TsCommand {
+  if (global !== undefined && atLeast(packageVersion(global.packageFolder) ?? '', DEBUG_OUTPUT_VERSION)) return global;
+  return { command: writeTsScript(context), packageFolder: cliFolder(context) };
 }
 
 /** The value of a setting of the TypeScript extension that the user set in the user settings, if any. */

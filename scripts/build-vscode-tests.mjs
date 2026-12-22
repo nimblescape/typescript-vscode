@@ -8,7 +8,8 @@
 // server, which the tests read, and for the run "workspace-typescript" the TypeScript of the examples
 // (typescript.tsdk), as the settings of a course container set it. And it writes the workspace of the run "loose" in
 // the temporary folder of the system (LOOSE_WORKSPACE of .vscode-test.mjs), so that no package.json of this repository
-// lies above it, and a project next to it (outside/).
+// lies above it, as a Git repository, and a project next to it (outside/).
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +36,7 @@ const settings = {
   vscode: {},
   'workspace-typescript': { 'typescript.tsdk': path.join(root, 'examples', 'node_modules', 'typescript', 'lib') },
   loose: {},
+  'known-bugs': {},
 };
 for (const [label, own] of Object.entries(settings)) {
   const folder = path.join(out, 'user-data', label, 'User');
@@ -90,6 +92,17 @@ const debugFiles = {
   'commonjs/main.ts': program,
   'commonjs/dog.ts': dog,
   'commonjs/sort.ts': sort,
+  // A program with a type error in an imported file.
+  'errors/main.ts': 'import { n } from "./helper.ts";\nconsole.log(n);\n',
+  'errors/helper.ts': 'export const n: number = "x";\n',
+  // A project whose packages are not installed: ts would ask whether to install them.
+  'missing/package.json': `${JSON.stringify({ name: 'missing', private: true, type: 'module', dependencies: { shout: '1.0.0' } }, null, 2)}\n`,
+  'missing/main.ts': 'console.log("ran");\n',
+  // A project whose main.ts the restart test changes.
+  'restart/package.json': `${JSON.stringify({ name: 'restart', private: true, type: 'module' }, null, 2)}\n`,
+  'restart/main.ts': 'const word = "first";\nconsole.log(word);\n',
+  // A folder that exists when VS Code starts, for the tests of known bugs of VS Code (test/vscode/knownBugs.test.ts).
+  'known/existing/.keep': '',
   // A project next to the workspace folder, outside of it, which a configuration names with its full path.
   '../outside/package.json': `${JSON.stringify({ name: 'outside', private: true, type: 'module' }, null, 2)}\n`,
   '../outside/main.ts': program,
@@ -102,3 +115,5 @@ for (const [name, text] of Object.entries(debugFiles)) {
   fs.writeFileSync(path.join(LOOSE_WORKSPACE, name), text);
 }
 fs.symlinkSync(path.join('..', 'store', 'packages'), path.join(LOOSE_WORKSPACE, 'linked', 'node_modules'));
+// A Git repository, as a course is, so that the Git extension of VS Code watches the folders of the workspace.
+execFileSync('git', ['init', '--quiet', LOOSE_WORKSPACE], { stdio: 'inherit' });

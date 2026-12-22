@@ -111,7 +111,7 @@ The extension has no debug adapter of its own (`src/debugType.ts`). `TsConfigura
 
 | Attribute | Value |
 | --- | --- |
-| `runtimeExecutable` | The global `ts`: the file `ts` on the `PATH` whose real path ends with `@nimblescape/typescript/dist/ts.js`, when its version is 0.3.6 or newer (the first with `--debug-output`); else the script `ts` of the extension. |
+| `runtimeExecutable` | The global `ts`: the file `ts` on the `PATH` whose real path ends with `@nimblescape/typescript/dist/ts.js`, when its version is 0.3.7 or newer (the first with `--debug-output`); else the script `ts` of the extension. |
 | `args` | The program, then the `args` of the configuration; the program is `program` of the configuration, `${file}` by default. js-debug gets no `program`: it would replace a `.ts` file for which `outFiles` has a compiled file by that file, for example while another run of the same file pauses, and `ts` runs `.ts` files only. |
 | `cwd` | The folder of the program. |
 | `console` | `integratedTerminal`, where `prompt()` reads the keyboard. |

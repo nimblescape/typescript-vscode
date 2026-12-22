@@ -3,7 +3,7 @@
 Each section lists the changes of one released version. The release workflow
 takes the section of a version as the notes of its GitHub release.
 
-## 0.3.6
+## 0.3.7
 
 **F5 compiles before the debug session, so every breakpoint binds in VS
 Code 1.151.** VS Code 1.151 comes with a new version of its JavaScript
@@ -31,10 +31,12 @@ entry for each error, also for an imported file that is not open.
 new session, which compiles the files as they are now, also a new imported
 file with its breakpoints.
 
-**A global `ts` older than 0.3.6 is not used for F5.** It cannot compile
+**A global `ts` older than 0.3.7 is not used for F5.** It cannot compile
 before the session, so the debug type `ts` runs the `ts` of the extension
 until the global `ts` is updated with `npm install --global
 @nimblescape/typescript`.
+
+## 0.3.6
 
 **`ts install --global` runs no npm when nothing changes.** Without a
 terminal, for example in a script that updates a computer, `ts install

@@ -40,7 +40,7 @@ const mocha = {
   timeout: 120_000,
 };
 
-export default defineConfig([
+const configurations = [
   {
     label: 'vscode',
     files: 'out/test/vscode/completions.test.js',
@@ -67,4 +67,19 @@ export default defineConfig([
     launchArgs: launchArgs('loose'),
     mocha,
   },
-]);
+];
+
+// The known bugs of VS Code, only on request: the workflow "VS Code versions" runs them on VS Code Insiders, on Linux
+// (test/vscode/knownBugs.test.ts).
+if (process.env.NIMBLESCAPE_TEST_KNOWN_BUGS === '1') {
+  configurations.push({
+    label: 'known-bugs',
+    files: 'out/test/vscode/knownBugs.test.js',
+    version,
+    workspaceFolder: LOOSE_WORKSPACE,
+    launchArgs: launchArgs('known-bugs'),
+    mocha,
+  });
+}
+
+export default defineConfig(configurations);

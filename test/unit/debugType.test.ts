@@ -124,7 +124,7 @@ describe('the configuration of js-debug', () => {
     const config = {
       ...{ type: 'pwa-node', request: 'launch', name: 'Run', args: ['main.ts', 'x'], cwd: path.join(root, 'course') },
       ...{ outFiles: ['/w/**/*.js'], resolveSourceMapLocations: ['/w/**'], env: { A: '1', NIMBLESCAPE_TS_DEBUG: '1' } },
-      ...{ [MARKER]: true, [TS_SCRIPT]: '/ts/dist/ts.js', __workspaceFolder: root },
+      ...{ [MARKER]: true, [TS_SCRIPT]: '/ts/dist/ts.js', __workspaceFolder: root, preLaunchTask: 'prepare' },
     };
     const resolved = await provider.resolveDebugConfigurationWithSubstitutedVariables(undefined, config);
     const runs = path.join(root, 'store', '.cache', 'ts');
@@ -142,8 +142,9 @@ describe('the configuration of js-debug', () => {
       // The extension created node_modules/.cache/ts in the store for the session, and deletes it at its end.
       [SESSION_FOLDER]: { folder, created: path.join(root, 'store', '.cache') },
     });
-    // A restart starts the configuration as it came, without the attributes of js-debug.
-    const { __workspaceFolder: _js, ...own } = config;
+    // A restart starts the configuration as it came, without the attributes of js-debug, and without the task before
+    // the session, which VS Code ran for the restart already.
+    const { __workspaceFolder: _js, preLaunchTask: _task, ...own } = config;
     expect((resolved as Record<string, unknown>)[RESTART]).toEqual(own);
     // A configuration of js-debug that is not one of the debug type ts stays as it is.
     const other = { type: 'pwa-node', request: 'launch', name: 'Other', args: ['main.js'] };

@@ -225,10 +225,15 @@ function prepareRunFolder(project: Project, runs: string, folder: vscode.Workspa
   }
 }
 
-/** The configuration of a session without the attributes that js-debug and this file add to it. */
+/**
+ * The configuration of the new session after a restart: the configuration of the session without the attributes that
+ * js-debug and this file add to it, and without preLaunchTask, which VS Code ran already for the restart.
+ */
 function restartConfiguration(config: vscode.DebugConfiguration): vscode.DebugConfiguration {
   const own = new Set([MARKER, TS_SCRIPT]);
-  return Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__') || own.has(key))) as vscode.DebugConfiguration;
+  return Object.fromEntries(
+    Object.entries(config).filter(([key]) => key !== 'preLaunchTask' && (!key.startsWith('__') || own.has(key))),
+  ) as vscode.DebugConfiguration;
 }
 
 /**

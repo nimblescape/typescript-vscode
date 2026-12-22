@@ -20,7 +20,8 @@
 # the commit of a version and publishes the VSIX and the npm package of that
 # call. The workflow "VS Code versions" calls it once per week with another
 # VS Code version; such a call runs only the type check, ESLint, the unit
-# tests, the tests in VS Code and the packages.
+# tests, the tests in VS Code and the packages, and on Insiders also the tests
+# of known bugs of VS Code (input known-bugs).
 
 name: CI
 
@@ -43,6 +44,11 @@ on:
         type: string
         required: false
         default: ''
+      known-bugs:
+        description: Also run the tests of known bugs of VS Code (test/vscode/knownBugs.test.ts), which fail when the VS Code version fixes a bug.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   # Checkout needs repository reads; the checks get no write scope.
@@ -95,10 +101,12 @@ jobs:
         if: ${{ !inputs.vscode-version }}
         run: npm run test:tsserver
 
-      # .vscode-test.mjs takes the VS Code version from VSCODE_TEST_VERSION; empty gives stable.
+      # .vscode-test.mjs takes the VS Code version from VSCODE_TEST_VERSION; empty gives stable. With
+      # NIMBLESCAPE_TEST_KNOWN_BUGS=1, it also runs the tests of known bugs of VS Code.
       - name: Run the tests in VS Code
         env:
           VSCODE_TEST_VERSION: ${{ inputs.vscode-version }}
+          NIMBLESCAPE_TEST_KNOWN_BUGS: ${{ inputs.known-bugs && '1' || '' }}
         run: xvfb-run -a npm run test:vscode
 
       - name: Build the VSIX package

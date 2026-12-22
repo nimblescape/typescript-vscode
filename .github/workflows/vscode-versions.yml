@@ -9,7 +9,10 @@
 # for example of its TypeScript extension, which loads the plugin of the
 # extension, or of the TypeScript that it ships, before users get it. The call
 # of ci.yml runs only the type check, the unit tests, the tests in VS Code and
-# the package. A change of this workflow runs it on its pull request: GitHub
+# the package. On Insiders, it also runs the tests of known bugs of VS Code on
+# Linux (test/vscode/knownBugs.test.ts): they expect the bugs, so their failure
+# shows that the next VS Code version fixes one, and the debug type ts could
+# rely on it again. A change of this workflow runs it on its pull request: GitHub
 # starts a scheduled run only from the workflow on the default branch, and a
 # manual run only of a workflow that the default branch has.
 
@@ -64,3 +67,6 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       vscode-version: ${{ matrix.vscode }}
+      # The tests of known bugs of VS Code (test/vscode/knownBugs.test.ts) expect the bugs of the current versions, so
+      # they run on Insiders only.
+      known-bugs: ${{ matrix.vscode == 'insiders' }}
